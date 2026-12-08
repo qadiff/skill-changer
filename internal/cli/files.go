@@ -1,0 +1,137 @@
+package cli
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Inspect all components so a write or rollback can detect directory links.
+func inspectPath(root *os.Root, path string) (fs.FileInfo, error) {
+	return inspectItemPath(root, path, false)
+}
+
+func inspectItemPath(root *os.Root, path string, allowLeafLink bool) (fs.FileInfo, error) {
+	var resolved string
+	remaining := filepath.ToSlash(path)
+	for {
+		part, rest, hasChild := strings.Cut(remaining, "/")
+		resolved = filepath.Join(resolved, part)
+		info, err := root.Lstat(resolved)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 && (hasChild || !allowLeafLink) {
+			return nil, fmt.Errorf("path is a symbolic link: %q", resolved)
+		}
+		if !hasChild {
+			return info, nil
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("expected a directory at %q", resolved)
+		}
+		remaining = rest
+	}
+}
+
+func readWorktreeFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
+	info, err := inspectPath(root, path)
+	if err != nil || info == nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("expected a regular file at %q", path)
+	}
+	data, err := root.ReadFile(path)
+	return data, info, err
+}
+
+func lineEndingForAppend(text string) string {
+	if last := strings.LastIndexByte(text, '\n'); last > 0 && text[last-1] == '\r' {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+func copyItem(source, destination string) error {
+	return walkItem(source, func(path, relative string, info fs.FileInfo) error {
+		target := filepath.Join(destination, relative)
+		if info.IsDir() {
+			return os.Mkdir(target, info.Mode().Perm()|0o700)
+		}
+		input, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(output, input)
+		return errors.Join(err, output.Close())
+	})
+}
+
+type digestScope uint8
+
+const (
+	digestContents digestScope = iota
+	digestWithPermissions
+)
+
+func itemDigest(path string, scope digestScope) (string, error) {
+	hash := sha256.New()
+	err := walkItem(path, func(name, relative string, info fs.FileInfo) error {
+		relative = filepath.ToSlash(relative)
+		var permissions fs.FileMode
+		if scope == digestWithPermissions {
+			permissions = info.Mode().Perm()
+		}
+		if info.IsDir() {
+			fmt.Fprintf(hash, "d %q %o\n", relative, permissions)
+			return nil
+		}
+		fmt.Fprintf(hash, "f %q %o %d\n", relative, permissions, info.Size())
+		file, err := os.Open(name)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		_, err = io.Copy(hash, file)
+		return err
+	})
+	return hex.EncodeToString(hash.Sum(nil)), err
+}
+
+func walkItem(base string, visit func(path, relative string, info fs.FileInfo) error) error {
+	return filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a regular file or directory at %q", path)
+		}
+		if visit == nil {
+			return nil
+		}
+		relative, err := filepath.Rel(base, path)
+		if err != nil {
+			return err
+		}
+		return visit(path, relative, info)
+	})
+}

@@ -1,0 +1,248 @@
+package cli
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+const linkStatePrefix = "link:"
+
+type plannedItem struct {
+	source    string // Empty when an item is no longer selected.
+	oldDigest string
+	managed   bool
+}
+
+type itemPlanner struct {
+	root     *os.Root
+	rootPath string
+	scope    digestScope
+	link     bool         // Install a symlink to the selected skill.
+	tx       *transaction // Nil for a preview.
+}
+
+type itemAction struct {
+	path string
+	verb string
+}
+
+// All previous items in one target are direct children of the same directory.
+type managedPaths struct {
+	directory string
+	first     string
+	byName    map[string]string
+}
+
+func (m managedPaths) overlap(path string) string {
+	if m.first == "" {
+		return ""
+	}
+	relative, err := filepath.Rel(m.directory, strings.ToLower(path))
+	if err != nil {
+		return ""
+	}
+	if relative != "." && filepath.IsLocal(relative) {
+		name, _, _ := strings.Cut(filepath.ToSlash(relative), "/")
+		return m.byName[name]
+	}
+	if pathContains(path, m.directory) {
+		return m.first
+	}
+	return ""
+}
+
+type managedTargetList []managedPaths
+
+func (list managedTargetList) overlap(path string) string {
+	var best string
+	for _, m := range list {
+		if conflict := m.overlap(path); conflict != "" && (best == "" || conflict < best) {
+			best = conflict
+		}
+	}
+	return best
+}
+
+func (p itemPlanner) prepare(previous map[string]map[string]string, targets []string, items map[string]string) (map[string]map[string]string, []itemAction, error) {
+	plan := make(map[string]plannedItem)
+	old := make(managedTargetList, 0, len(previous))
+	for target, managed := range previous {
+		m := managedPaths{
+			directory: strings.ToLower(filepath.Join(p.rootPath, target)),
+			byName:    make(map[string]string, len(managed)),
+		}
+		for name, digest := range managed {
+			path := filepath.Join(target, name)
+			plan[path] = plannedItem{oldDigest: digest, managed: true}
+			m.byName[strings.ToLower(name)] = path
+			if m.first == "" || path < m.first {
+				m.first = path
+			}
+		}
+		old = append(old, m)
+	}
+
+	outputs := slices.Concat(targets, []string{stateDirectory, overrideAgents})
+	installed := make(map[string]map[string]string, len(targets))
+	names := slices.Sorted(maps.Keys(items))
+	for _, target := range targets {
+		installed[target] = make(map[string]string, len(items))
+		for _, name := range names {
+			path, source := filepath.Join(target, name), items[name]
+			if overlapsAnyPath(p.rootPath, source, outputs) {
+				return nil, nil, fmt.Errorf("skill source overlaps generated files: %q", source)
+			}
+			conflict := old.overlap(source)
+			destinationConflict := old.overlap(filepath.Join(p.rootPath, path))
+			if destinationConflict != "" && destinationConflict != path &&
+				(conflict == "" || destinationConflict < conflict) {
+				conflict = destinationConflict
+			}
+			if conflict != "" {
+				return nil, nil, fmt.Errorf("skill %q overlaps previous managed path %q", name, conflict)
+			}
+			item := plan[path]
+			item.source = source
+			plan[path] = item
+		}
+
+		targetInfo, err := p.inspect(target, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if targetInfo != nil && !targetInfo.IsDir() {
+			return nil, nil, fmt.Errorf("target is not a directory: %q", target)
+		}
+	}
+
+	var actions []itemAction
+	for _, path := range slices.Sorted(maps.Keys(plan)) {
+		item := plan[path]
+		digest, verb, err := p.prepareItem(path, item)
+		if err != nil {
+			return nil, nil, err
+		}
+		if item.source != "" {
+			installed[filepath.Dir(path)][filepath.Base(path)] = digest
+		}
+		if verb != "" {
+			actions = append(actions, itemAction{path, verb})
+		}
+	}
+	return installed, actions, nil
+}
+
+func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string, error) {
+	oldLink, wasLink := strings.CutPrefix(plan.oldDigest, linkStatePrefix)
+	// Worktree loads can replace or remove previously managed links in any mode.
+	info, err := p.inspect(path, p.scope == digestWithPermissions && wasLink)
+	if err != nil {
+		return "", "", err
+	}
+	if info != nil && !plan.managed {
+		return "", "", fmt.Errorf("skill destination is already in use: %q", path)
+	}
+
+	item := change{Path: path, HadOld: info != nil}
+	var current string
+	switch {
+	case info == nil:
+	case info.Mode()&os.ModeSymlink != 0:
+		item.OldLink, err = p.root.Readlink(path)
+		if err != nil {
+			return "", "", err
+		}
+		if item.OldLink != oldLink {
+			return "", "", fmt.Errorf("managed skill has local changes: %q", path)
+		}
+		current = plan.oldDigest
+	default:
+		current, err = itemDigest(filepath.Join(p.rootPath, path), p.scope)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	digest, err := p.prepareReplacement(&item, plan.source, current)
+	if err != nil {
+		return "", "", err
+	}
+	if current == digest {
+		return digest, "", nil
+	}
+	if item.HadOld && current != plan.oldDigest {
+		return "", "", fmt.Errorf("managed skill has local changes: %q", path)
+	}
+	if p.tx != nil {
+		p.tx.changes = append(p.tx.changes, item)
+	}
+	switch {
+	case plan.source == "":
+		return "", "Remove", nil
+	case item.HadOld:
+		return digest, "Update", nil
+	default:
+		return digest, "Add", nil
+	}
+}
+
+func (p itemPlanner) prepareReplacement(item *change, source, current string) (string, error) {
+	if source == "" {
+		return "", nil
+	}
+	if p.link {
+		if err := walkItem(source, nil); err != nil {
+			return "", err
+		}
+		if digest := linkStatePrefix + source; digest == current {
+			return digest, nil
+		}
+		item.Stage = p.tx.stagePath()
+		var err error
+		if runtime.GOOS == "windows" {
+			// os.Root.Symlink cannot infer the type of an absolute Windows target.
+			err = os.Symlink(source, filepath.Join(p.rootPath, item.Stage))
+		} else {
+			err = p.root.Symlink(source, item.Stage)
+		}
+		if err != nil {
+			return "", fmt.Errorf("link skill %q (set skill_mode = %q to copy skills): %w", item.Path, skillModeCopy, err)
+		}
+		link, err := p.root.Readlink(item.Stage)
+		if err != nil {
+			return "", err
+		}
+		item.NewLink = link
+		return linkStatePrefix + link, nil
+	}
+	if p.tx == nil {
+		return itemDigest(source, p.scope)
+	}
+	// For sync, copying does not affect the digest. Selected worktree skills
+	// include permissions, which may change when the staging files are created.
+	if p.scope == digestContents && item.HadOld {
+		digest, err := itemDigest(source, p.scope)
+		if err != nil || digest == current {
+			return digest, err
+		}
+	}
+	item.Stage = p.tx.stagePath()
+	staged := filepath.Join(p.rootPath, item.Stage)
+	if err := copyItem(source, staged); err != nil {
+		return "", err
+	}
+	return itemDigest(staged, p.scope)
+}
+
+func (p itemPlanner) inspect(path string, allowLeafLink bool) (fs.FileInfo, error) {
+	if p.root == nil {
+		// A preview can plan for a destination that does not exist yet.
+		return nil, nil
+	}
+	return inspectItemPath(p.root, path, allowLeafLink)
+}

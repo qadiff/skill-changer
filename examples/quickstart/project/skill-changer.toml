@@ -1,0 +1,32 @@
+# Skill library directory. Use a project-relative or absolute path.
+source = "library"
+
+# Project-relative destination. Use .agents/skills for Codex or .claude/skills for Claude Code.
+# The default is .skill.
+target = ".agents/skills"
+
+# "link" (default) creates symbolic links. "copy" installs independent files.
+# skill_mode = "copy"
+
+# Shared instructions. Use a Markdown file or a directory of Markdown files. Optional.
+agents_base = "library/_shared/rules"
+
+# true adds the generated instructions import to CLAUDE.md. false (default) skips it.
+claude = true
+
+# Define each selectable role as [roles.<name>].
+[roles.review]
+# List skill folders or files relative to source.
+skills = ["review-checklist"]
+# Optional role instructions. Use a project-relative or absolute Markdown file path.
+instructions = "library/_shared/review.md"
+
+[roles.implement]
+skills = ["change-checklist"]
+instructions = "library/_shared/implement.md"
+
+# Optional defaults. Map a destination below to a file with defaults for missing keys.
+# [settings]
+# ".mcp.json" = "defaults/mcp.json"
+# ".codex/config.toml" = "defaults/codex.toml"
+# ".claude/settings.json" = "defaults/claude.json"

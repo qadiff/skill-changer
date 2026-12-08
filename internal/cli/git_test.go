@@ -1,0 +1,143 @@
+package cli
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestWorktreeAddAndStatusUseIndependentRoles(t *testing.T) {
+	root := gitTestProject(t)
+	command(t, root, "load", "implement", "backend")
+
+	linked := filepath.Join(t.TempDir(), "review  日本語")
+	command(t, filepath.Join(root, "library"), "worktree", "add", "--role", "review", "--role=backend",
+		"-b", "review", linked)
+	assertIncludes(t, readTestFile(t, linked, overrideAgents), "Run pnpm test.", "Report review findings.")
+	assertIncludes(t, readTestFile(t, root, overrideAgents), "Implement the change.")
+	absent(t, linked, ".skill/implement")
+	absent(t, root, ".skill/code-review")
+	status := command(t, linked, "status", "--all")
+	for _, tc := range []struct {
+		path, roles string
+		skills      int
+	}{
+		{root, "implement backend", 2},
+		{linked, "review backend", 3},
+	} {
+		path, err := gitRevParsePath(tc.path, "--show-toplevel")
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireStatusRow(t, status, path, tc.roles, tc.skills)
+	}
+	if output := gitTest(t, linked, "status", "--porcelain"); output != "" {
+		t.Fatalf("load changed tracked state: %s", output)
+	}
+}
+
+func TestWorktreeAddRejectsIncompleteArguments(t *testing.T) {
+	root := t.TempDir()
+	const synopsis = "skill-changer worktree add --role <role> [--role <role> ...] <git worktree add arguments>"
+	const usageError = "usage: " + synopsis
+	assertIncludes(t, command(t, root, "--help"), "\n  "+synopsis+"\n")
+	for _, tc := range []struct {
+		name, message string
+		args          []string
+	}{
+		{"missing subcommand", usageError, nil},
+		{"missing role flag", usageError, []string{"add", "--detach", "linked"}},
+		{"missing git arguments", usageError, []string{"add", "--role", "review"}},
+		{"missing role name", "--role requires a name", []string{"add", "--role"}},
+		{"empty role name", "--role requires a name", []string{"add", "--role=", "linked"}},
+		{"git flag after role flag", "--role requires a name", []string{"add", "--role", "--detach", "linked"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireUnchangedAfterError(t, root, tc.message, append([]string{"worktree"}, tc.args...)...)
+		})
+	}
+}
+
+func TestWorktreeAddCanRetryAfterGitError(t *testing.T) {
+	root := gitTestProject(t)
+	worktrees := t.TempDir()
+	linked := filepath.Join(worktrees, "linked")
+	requireCommandError(t, root, "git worktree add:", "worktree", "add", "--role", "review", linked, "main")
+	absent(t, worktrees, "linked")
+
+	command(t, root, "worktree", "add", "--role", "review", "--detach", linked, "main")
+	requireContents(t, linked, ".skill/code-review/SKILL.md", "Review skill\n")
+}
+
+func TestLoadAndStatusHandleGitRootWithTrailingCarriageReturn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows directory names cannot contain carriage returns")
+	}
+	root := gitTestProject(t)
+	path := filepath.Join(t.TempDir(), "project\r")
+	if err := os.Rename(root, path); err != nil {
+		t.Fatal(err)
+	}
+	command(t, filepath.Join(path, "library"), "load", "review")
+	requireContents(t, path, ".skill/code-review/SKILL.md", "Review skill\n")
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStatusRow(t, command(t, path, "status", "--all"), strconv.Quote(path), "review", 3)
+}
+
+func TestConcurrentWorktreeCreationDoesNotMixRoles(t *testing.T) {
+	root := gitTestProject(t)
+	worktrees := t.TempDir()
+	runConcurrently(t, root,
+		[]string{"worktree", "add", "--role", "review", "-b", "review", filepath.Join(worktrees, "review")},
+		[]string{"worktree", "add", "--role", "implement", "-b", "implement", filepath.Join(worktrees, "implement")},
+	)
+	review := readTestFile(t, worktrees, "review/"+overrideAgents)
+	implementation := readTestFile(t, worktrees, "implement/"+overrideAgents)
+	assertIncludes(t, review, "Report review findings.")
+	assertExcludes(t, review, "Implement the change.")
+	assertIncludes(t, implementation, "Implement the change.")
+	assertExcludes(t, implementation, "Report review findings.")
+}
+
+func gitTestProject(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git is required for the worktree integration test")
+	}
+	root := testProject(t)
+	gitTest(t, root, "init", "--quiet", "-b", "main")
+	gitTest(t, root, "config", "--local", "core.hooksPath", filepath.Join(root, ".git", "hooks"))
+	gitTest(t, root, "add", ".")
+	gitTest(t, root, "-c", "user.name=Skill Changer", "-c", "user.email=skill@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial")
+	return root
+}
+
+func gitTest(t *testing.T, cwd string, args ...string) string {
+	t.Helper()
+	out, err := gitOutput(cwd, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func requireStatusRow(t *testing.T, output, path, roles string, skills int) {
+	t.Helper()
+	suffix := " " + strconv.Itoa(skills)
+	for line := range strings.SplitSeq(output, "\n") {
+		summary, hasPath := strings.CutPrefix(line, path+" ")
+		shownRoles, hasCount := strings.CutSuffix(summary, suffix)
+		if hasPath && hasCount && strings.TrimSpace(shownRoles) == roles {
+			return
+		}
+	}
+	t.Errorf("status lacks roles %q and %d skills for %q: %q", roles, skills, path, output)
+}

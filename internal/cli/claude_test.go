@@ -1,0 +1,182 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func applyClaudeImport(t *testing.T, root string, active bool, previous *claudeImportState) *claudeImportState {
+	t.Helper()
+	tx := openTestTransaction(t, root)
+	defer tx.discardStaging()
+	state, err := prepareClaudeImport(tx, active, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.commit(); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func TestPlanClaudeImportPreservesExistingBody(t *testing.T) {
+	for _, tc := range []struct{ name, body, newline, separator string }{
+		{"empty", "", "\n", ""},
+		{"missing final newline", "User instructions", "\n", "\n"},
+		{"CRLF", "\r\nUser instructions\r\n  \t\r\n", "\r\n", ""},
+		{"CRLF without final newline", "# Notes\r\nUser instructions", "\r\n", "\r\n"},
+		{"mixed line endings", "# Notes\r\nUser instructions\n", "\n", ""},
+		{"trailing carriage return", "User instructions\r", "\n", "\n"},
+		{"trailing blank line", "User instructions\n\n", "\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.body + tc.separator + strings.ReplaceAll(claudeImportBlock, "\n", tc.newline)
+			wantState := claudeImportState{Separator: tc.separator}
+			body, state, err := planClaudeImport(tc.body, true, true, nil)
+			if err != nil || body != want || state == nil || *state != wantState {
+				t.Fatalf("add import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, want, wantState)
+			}
+			body, state, err = planClaudeImport(body, true, true, state)
+			if err != nil || body != want || state == nil || *state != wantState {
+				t.Fatalf("reapply import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, want, wantState)
+			}
+			body, state, err = planClaudeImport(body, false, true, state)
+			if err != nil || body != tc.body || state != nil {
+				t.Fatalf("remove import = %q, state = %#v, error = %v, want %q", body, state, err, tc.body)
+			}
+		})
+	}
+}
+
+func TestClaudeImportCreatedFileAndUserAdditions(t *testing.T) {
+	for _, tc := range []struct{ name, user string }{
+		{"managed block only", ""},
+		{"user text after the block", "User additions\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			state := applyClaudeImport(t, root, true, nil)
+			if state == nil || !state.Created {
+				t.Fatal("missing created-file ownership")
+			}
+			if tc.user != "" {
+				writeTestFile(t, root, claudeFilename, claudeImportBlock+tc.user)
+			}
+			applyClaudeImport(t, root, false, state)
+			if tc.user == "" {
+				absent(t, root, claudeFilename)
+			} else {
+				requireContents(t, root, claudeFilename, tc.user)
+			}
+		})
+	}
+}
+
+func TestClaudeImportPreservesFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permissions are required")
+	}
+	root := t.TempDir()
+	writeTestFile(t, root, claudeFilename, "Existing notes\n")
+	path := filepath.Join(root, claudeFilename)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var previous *claudeImportState
+	for _, active := range []bool{true, false} {
+		previous = applyClaudeImport(t, root, active, previous)
+		requireFilePermissions(t, path, 0o600)
+	}
+}
+
+func TestClaudeImportManualAndInheritedImports(t *testing.T) {
+	root := t.TempDir()
+	manual := "# Instructions\r\n@AGENTS.override.md\r\n"
+	writeTestFile(t, root, claudeFilename, manual)
+	if state := applyClaudeImport(t, root, true, nil); state != nil {
+		t.Fatal("manual import should remain unmanaged")
+	}
+	requireContents(t, root, claudeFilename, manual)
+	applyClaudeImport(t, root, false, nil)
+	requireContents(t, root, claudeFilename, manual)
+	writeTestFile(t, root, claudeFilename, claudeImportBlock)
+	state := applyClaudeImport(t, root, true, nil)
+	if state == nil || state.Created {
+		t.Fatal("inherited block must not own the file")
+	}
+	applyClaudeImport(t, root, false, state)
+	requireContents(t, root, claudeFilename, "")
+}
+
+func TestClaudeImportRejectsMalformedMarkersWithoutStaging(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"missing end marker", claudeImportBegin},
+		{"missing begin marker", claudeImportEnd},
+		{"duplicate block", claudeImportBlock + claudeImportBlock},
+		{"edited block", claudeImportBegin + "\nUser edit\n" + claudeImportEnd + "\n"},
+		{"inline marker", "prefix" + claudeImportBlock},
+		{"extra marker", claudeImportBlock + "<!-- skill-changer:claude-import:other -->"},
+		{"text attached to end marker", strings.TrimSuffix(claudeImportBlock, "\n") + "inline text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, active := range []bool{true, false} {
+				root := t.TempDir()
+				writeTestFile(t, root, claudeFilename, tc.body)
+				tx := openTestTransaction(t, root)
+				if _, err := prepareClaudeImport(tx, active, &claudeImportState{}); err == nil {
+					t.Errorf("accepted malformed markers with active=%t", active)
+				}
+				if len(tx.changes) != 0 {
+					t.Fatalf("staged changes with active=%t", active)
+				}
+				requireContents(t, root, claudeFilename, tc.body)
+			}
+		})
+	}
+}
+
+func TestClaudeImportDisabledWithoutStateSkipsDestination(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, claudeFilename), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	applyClaudeImport(t, root, false, nil)
+}
+
+func TestClaudeImportRemovalKeepsUserTextAfterBlock(t *testing.T) {
+	for _, tc := range []struct{ name, original, separator string }{
+		{"LF separator, reformatted block", "Existing notes", "\n"},
+		{"CRLF separator", "# Notes\r\nExisting notes", "\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, claudeFilename, tc.original)
+			state := applyClaudeImport(t, root, true, nil)
+			prefix := tc.original + tc.separator
+			addition := "More notes" + tc.separator
+			writeTestFile(t, root, claudeFilename, prefix+claudeImportBlockCRLF+addition)
+
+			applyClaudeImport(t, root, false, state)
+			requireContents(t, root, claudeFilename, prefix+addition)
+		})
+	}
+}
+
+func TestClaudeImportRecognizesBlockWithoutFinalNewline(t *testing.T) {
+	for _, tc := range []struct{ name, newline string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			notes := "Existing notes" + tc.newline
+			block := strings.ReplaceAll(strings.TrimSuffix(claudeImportBlock, "\n"), "\n", tc.newline)
+			writeTestFile(t, root, claudeFilename, notes+block)
+
+			state := applyClaudeImport(t, root, true, nil)
+			requireContents(t, root, claudeFilename, notes+block)
+			applyClaudeImport(t, root, false, state)
+			requireContents(t, root, claudeFilename, notes)
+		})
+	}
+}

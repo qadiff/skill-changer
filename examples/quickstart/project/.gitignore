@@ -1,0 +1,7 @@
+/.agents/skills/
+/.claude/skills/
+/.skill-changer/
+/AGENTS.override.md
+/CLAUDE.md
+/library/.skill-changer/*
+!/library/.skill-changer/sync.json

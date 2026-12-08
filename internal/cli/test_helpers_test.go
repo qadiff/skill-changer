@@ -1,0 +1,196 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func writeTestFile(t *testing.T, root, name, content string) {
+	t.Helper()
+	path := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestFile(t *testing.T, root, name string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
+func requireContents(t *testing.T, root, name, want string) {
+	t.Helper()
+	if got := readTestFile(t, root, name); got != want {
+		t.Fatalf("%s = %q, want %q", name, got, want)
+	}
+}
+
+func requireFilePermissions(t *testing.T, path string, want fs.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Fatalf("%s permissions = %o, want %o", path, got, want)
+	}
+}
+
+func absent(t *testing.T, root, name string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected %s to be absent, got %v", name, err)
+	}
+}
+
+func symlinkTest(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" && !errors.Is(err, os.ErrExist) {
+			t.Skipf("symbolic links unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func command(t *testing.T, cwd string, args ...string) string {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	if err := run(cwd, args, &out, &stderr, ""); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, stderr.String())
+	}
+	return out.String()
+}
+
+func requireCommandError(t *testing.T, cwd, message string, args ...string) {
+	t.Helper()
+	err := run(cwd, args, io.Discard, io.Discard, "")
+	if err == nil || !strings.Contains(err.Error(), message) {
+		t.Fatalf("%v: got %v, want error containing %q", args, err, message)
+	}
+}
+
+func requireUnchangedAfterError(t *testing.T, root, message string, args ...string) {
+	t.Helper()
+	before := treeSnapshot(t, root)
+	requireCommandError(t, root, message, args...)
+	requireTreeUnchanged(t, root, before)
+}
+
+func runConcurrently(t *testing.T, cwd string, commands ...[]string) {
+	t.Helper()
+	start := make(chan struct{})
+	results := make(chan error, len(commands))
+	for _, args := range commands {
+		go func() {
+			<-start
+			err := run(cwd, args, io.Discard, io.Discard, "")
+			if err != nil {
+				err = fmt.Errorf("%v: %w", args, err)
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	var failures error
+	for range commands {
+		failures = errors.Join(failures, <-results)
+	}
+	if failures != nil {
+		t.Fatal(failures)
+	}
+}
+
+func assertIncludes(t *testing.T, content string, phrases ...string) {
+	t.Helper()
+	for _, phrase := range phrases {
+		if !strings.Contains(content, phrase) {
+			t.Errorf("missing %q in %q", phrase, content)
+		}
+	}
+}
+
+func assertExcludes(t *testing.T, content string, phrases ...string) {
+	t.Helper()
+	for _, phrase := range phrases {
+		if strings.Contains(content, phrase) {
+			t.Errorf("unexpected %q in %q", phrase, content)
+		}
+	}
+}
+
+type treeEntry struct {
+	mode    fs.FileMode
+	content string
+}
+
+func treeSnapshot(t *testing.T, root string) map[string]treeEntry {
+	t.Helper()
+	snapshot := make(map[string]treeEntry)
+	if err := fs.WalkDir(os.DirFS(root), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		file := treeEntry{mode: info.Mode()}
+		path := filepath.Join(root, filepath.FromSlash(name))
+		switch {
+		case info.Mode().IsRegular():
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			file.content = string(data)
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			file.content = target
+		}
+		snapshot[name] = file
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func requireTreeUnchanged(t *testing.T, root string, before map[string]treeEntry) {
+	t.Helper()
+	after := treeSnapshot(t, root)
+	var changes []string
+	for path, want := range before {
+		if got, exists := after[path]; !exists || got != want {
+			changes = append(changes, path)
+		}
+	}
+	for path := range after {
+		if _, existed := before[path]; !existed {
+			changes = append(changes, path)
+		}
+	}
+	if len(changes) != 0 {
+		slices.Sort(changes)
+		t.Fatalf("%s changed at %q", root, changes)
+	}
+}

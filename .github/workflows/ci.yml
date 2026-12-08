@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux
+            runner: ubuntu-latest
+          - platform: macOS
+            runner: macos-latest
+          - platform: Windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+      - run: go test -shuffle=on ./...
+      - run: go vet ./...
+      - run: go build ./cmd/skill-changer
+      - name: Try both demo configurations
+        shell: bash
+        env:
+          SKILL_CHANGER_DEMO_MODE: ${{ runner.os == 'Windows' && 'copy' || 'link' }}
+        run: |
+          bash examples/quickstart/demo.sh codex
+          bash examples/quickstart/demo.sh claude

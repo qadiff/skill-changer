@@ -1,0 +1,14 @@
+---
+name: skill-changer
+description: Use the skill-changer CLI to list or apply project roles, create a Git worktree with role-specific Agent Skills and instructions, or verify which roles a worktree has loaded.
+license: Apache-2.0
+---
+
+# Use skill-changer
+
+- Run `skill-changer --help` and `skill-changer --version` to verify the CLI is available and check its version. If it is missing, use the project's installation instructions or the [official releases](https://github.com/qadiff/skill-changer/releases).
+- If the project does not have `skill-changer.toml` yet, initialize one with `skill-changer init` (for example, `skill-changer init --agent codex --gitignore` or `--agent both --gitignore`). Run `skill-changer roles` (`--verbose` or `--json`) from the project to inspect configured roles, skills, and instruction sources.
+- Apply a requested role in the current worktree with `skill-changer load review`, or create and configure a separate worktree with `skill-changer worktree add --role review -b review-fix ../review-fix`. Substitute the project's role name and the requested branch and path. When setting up a role for a new session, launch the agent from the configured worktree after loading. Use `skill-changer unload` to safely remove managed skills, generated `AGENTS.override.md`, and the managed `CLAUDE.md` import while checking for local skill edits and preserving edited instruction sections.
+- Verify with `skill-changer status --json` or `skill-changer status --all --json`. The output reports each worktree's applied roles, skill names, `target`, and (when loaded) `targets`. If Git created the worktree and role setup failed, fix the reported issue and run `skill-changer load` there with the requested roles.
+
+During setup, use `.agents/skills` as `target` for Codex, `.claude/skills` for Claude Code, or `targets = [".agents/skills", ".claude/skills"]` (instead of `target`) for multi-agent repositories. The CLI links to the selected skills by default. To install independent files, set `skill_mode = "copy"` at the top level of `skill-changer.toml`. With `claude = true`, the CLI imports its generated instructions into `CLAUDE.md`. Use `sync --dry-run` to preview changes when distributing a source library to a project. If the CLI reports a conflict with local files, inspect it before retrying.
