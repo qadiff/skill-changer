@@ -70,7 +70,8 @@ func TestWorktreeAddCanRetryAfterGitError(t *testing.T) {
 	absent(t, worktrees, "linked")
 
 	command(t, root, "worktree", "add", "--role", "review", "--detach", linked, "main")
-	requireContents(t, linked, ".skill/code-review/SKILL.md", "Review skill\n")
+	source := readTestFile(t, linked, "library/code-review/SKILL.md")
+	requireContents(t, linked, ".skill/code-review/SKILL.md", source)
 }
 
 func TestLoadAndStatusHandleGitRootWithTrailingCarriageReturn(t *testing.T) {
