@@ -22,19 +22,16 @@ func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
 	writeTestFile(t, source, "backend/references/notes.md", "Nested reference\n")
 	writeTestFile(t, source, "checklist.md", "Checklist\n")
 	writeTestFile(t, first, "personal/SKILL.md", "Personal\n")
+	library := treeSnapshot(t, source)
 	command(t, cwd, "sync", "--source", "../library", "--target", "../first")
 	command(t, cwd, "sync", "--source", source, "--target", second)
 	for _, target := range []string{first, second} {
-		requireContents(t, target, "backend/SKILL.md", "Original\n")
-		requireContents(t, target, "backend/references/notes.md", "Nested reference\n")
-		requireContents(t, target, "checklist.md", "Checklist\n")
-		for _, name := range []string{"backend", "backend/SKILL.md", "backend/references/notes.md", "checklist.md"} {
-			info, err := os.Lstat(filepath.Join(target, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				t.Fatalf("%s is a symlink", name)
+		copied := treeSnapshot(t, target)
+		for path, want := range library {
+			got, exists := copied[path]
+			if !exists || got.mode.Type() != want.mode.Type() || got.content != want.content {
+				t.Errorf("%s/%s: got type %v and content %q (exists: %t), want type %v and content %q",
+					target, path, got.mode.Type(), got.content, exists, want.mode.Type(), want.content)
 			}
 		}
 	}

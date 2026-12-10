@@ -211,18 +211,16 @@ func prepareGitignoreUpdate(root *os.Root, desired []string) (gitignoreUpdate, e
 		return gitignoreUpdate{}, nil
 	}
 	newline := lineEndingForAppend(body)
-	var b strings.Builder
-	b.WriteString(body)
 	if body != "" && !strings.HasSuffix(body, "\n") {
-		b.WriteString(newline)
+		data = append(data, newline...)
 	}
 	for _, entry := range missing {
-		b.WriteString(entry)
-		b.WriteString(newline)
+		data = append(data, entry...)
+		data = append(data, newline...)
 	}
 	mode := os.FileMode(0o644)
 	if info != nil {
 		mode = info.Mode().Perm()
 	}
-	return gitignoreUpdate{content: []byte(b.String()), mode: mode, added: len(missing)}, nil
+	return gitignoreUpdate{content: data, mode: mode, added: len(missing)}, nil
 }

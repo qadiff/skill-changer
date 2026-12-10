@@ -142,26 +142,19 @@ func TestLoadLinksByDefaultAndMigratesBetweenModes(t *testing.T) {
 	requireContents(t, shared, "implement/SKILL.md", "Implement skill\n")
 }
 
-func TestLoadDoesNotReplaceEditedCopiesOrRetargetedLinks(t *testing.T) {
-	t.Run("edited copy", func(t *testing.T) {
-		root := testProject(t)
-		command(t, root, "load", "backend")
-		writeTestFile(t, root, ".skill/backend/SKILL.md", "Local edit\n")
-		writeTestFile(t, root, configFilename, defaultTestConfig)
-		requireUnchangedAfterError(t, root, "managed skill has local changes", "load", "implement")
-	})
-	t.Run("retargeted link", func(t *testing.T) {
-		root := testProject(t)
-		requireSymlinks(t)
-		writeTestFile(t, root, configFilename, defaultTestConfig)
-		command(t, root, "load", "backend")
-		path := filepath.Join(root, ".skill", "backend")
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-		symlinkTest(t, filepath.Join(root, "library", "implement"), path)
-		requireUnchangedAfterError(t, root, "managed skill has local changes", "load", "implement")
-	})
+func TestRetargetedSkillLinkSurvivesLoadAndUnload(t *testing.T) {
+	requireSymlinks(t)
+	root := testProject(t)
+	writeTestFile(t, root, configFilename, defaultTestConfig)
+	command(t, root, "load", "backend")
+	path := filepath.Join(root, ".skill", "backend")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	symlinkTest(t, filepath.Join(root, "library", "implement"), path)
+
+	requireUnchangedAfterError(t, root, "managed skill has local changes", "load", "backend")
+	requireUnchangedAfterError(t, root, "managed skill has local changes", "unload")
 }
 
 func TestLoadRejectsSkillNameCollisions(t *testing.T) {
@@ -277,17 +270,27 @@ func TestLoadRejectsSkillLinksOutsideLibrary(t *testing.T) {
 	}
 }
 
-func TestLoadKeepsEditedSkillsOnUpdateOrRemoval(t *testing.T) {
-	for _, selection := range []struct{ name, role string }{
-		{"update", "review"},
-		{"remove", "implement"},
+func TestLoadPreservesEditedSkillCopies(t *testing.T) {
+	for _, tc := range []struct {
+		name, role string
+		link       bool
+	}{
+		{"update", "review", false},
+		{"remove", "implement", false},
+		{"replace with a link", "review", true},
 	} {
-		t.Run(selection.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.link {
+				requireSymlinks(t)
+			}
 			root := testProject(t)
 			command(t, root, "load", "review")
 			writeTestFile(t, root, "library/code-review/SKILL.md", "Updated original\n")
 			writeTestFile(t, root, ".skill/code-review/SKILL.md", "Worktree edits\n")
-			requireUnchangedAfterError(t, root, "managed skill has local changes", "load", selection.role)
+			if tc.link {
+				writeTestFile(t, root, configFilename, defaultTestConfig)
+			}
+			requireUnchangedAfterError(t, root, "managed skill has local changes", "load", tc.role)
 		})
 	}
 }

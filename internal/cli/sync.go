@@ -125,15 +125,16 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 		}
 		exists = true
 	}
-	var root *os.Root
+	// Use a portable digest so the manifest survives checkout on another OS.
+	planner := itemPlanner{rootPath: target, scope: digestContents}
 	var previous map[string]string
 	if exists {
-		var err error
-		root, err = os.OpenRoot(target)
+		root, err := os.OpenRoot(target)
 		if err != nil {
 			return err
 		}
 		defer root.Close()
+		planner.root = root
 		if !preview {
 			if err := checkInitialSync(root, items); err != nil {
 				return err
@@ -148,26 +149,22 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 		if err != nil {
 			return err
 		}
+		if !preview {
+			planner.tx, err = newTransaction(root)
+			if err != nil {
+				return err
+			}
+			defer planner.tx.discardStaging()
+		}
 	}
 
-	var tx *transaction
-	if !preview {
-		var err error
-		tx, err = newTransaction(root)
-		if err != nil {
-			return err
-		}
-		defer tx.discardStaging()
-	}
-	// Use a portable digest so the manifest survives checkout on another OS.
-	copies := itemPlanner{root: root, rootPath: target, scope: digestContents, tx: tx}
-	installedByTarget, actions, err := copies.prepare(map[string]map[string]string{".": previous}, []string{"."}, items)
+	installedByTarget, actions, err := planner.prepare(map[string]map[string]string{".": previous}, []string{"."}, items)
 	if err != nil {
 		return err
 	}
 	installed := installedByTarget["."]
 	summary := "Would sync"
-	if tx != nil {
+	if tx := planner.tx; tx != nil {
 		if err := tx.stageState(syncFilename, syncState{Version: 1, Skills: installed}); err != nil {
 			return err
 		}
