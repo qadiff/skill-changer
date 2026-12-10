@@ -69,20 +69,9 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	}
 
 	generated := renderInstructions(next.Sections, roles)
-	for name, section := range override.sections {
-		if _, active := next.Sections[name]; !active && section.Applied != section.Baseline {
-			next.Sections[name] = section
-		}
-	}
-	switch {
-	case generated == "" && override.owned:
-		tx.stageRemoval(overrideAgents)
-	case generated != "" && override.info != nil && !override.owned:
-		return preparedInstructions{}, fmt.Errorf("instruction destination is already in use: %s", overrideAgents)
-	case generated != "" && generated != override.text:
-		if err := tx.stageFileWithExistingMode(overrideAgents, []byte(generated), 0o644, override.info); err != nil {
-			return preparedInstructions{}, err
-		}
+	override.preserveEdits(next.Sections)
+	if err := override.stage(tx, generated); err != nil {
+		return preparedInstructions{}, err
 	}
 	claudeActive := cfg.Claude && generated != ""
 	if claudeActive || previous.Claude != nil {
@@ -109,19 +98,15 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 	if err != nil {
 		return instructionState{}, err
 	}
-	if override.owned {
-		tx.stageRemoval(overrideAgents)
+	if err := override.stage(tx, ""); err != nil {
+		return instructionState{}, err
 	}
 	if _, err := prepareClaudeImport(tx, false, previous.Claude); err != nil {
 		return instructionState{}, err
 	}
 
 	preserved := make(map[string]instructionSection)
-	for name, section := range override.sections {
-		if section.Applied != section.Baseline {
-			preserved[name] = section
-		}
-	}
+	override.preserveEdits(preserved)
 	if len(preserved) == 0 {
 		return instructionState{}, nil
 	}
@@ -130,6 +115,26 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 		FolderAnchor: previous.FolderAnchor,
 		Sections:     preserved,
 	}, nil
+}
+
+func (o instructionOverride) preserveEdits(next map[string]instructionSection) {
+	for name, section := range o.sections {
+		if _, exists := next[name]; !exists && section.Applied != section.Baseline {
+			next[name] = section
+		}
+	}
+}
+
+func (o instructionOverride) stage(tx *transaction, generated string) error {
+	switch {
+	case generated == "" && o.owned:
+		tx.stageRemoval(overrideAgents)
+	case generated != "" && o.info != nil && !o.owned:
+		return fmt.Errorf("instruction destination is already in use: %s", overrideAgents)
+	case generated != "" && generated != o.text:
+		return tx.stageFileWithExistingMode(overrideAgents, []byte(generated), 0o644, o.info)
+	}
+	return nil
 }
 
 func readInstructionOverride(root *os.Root, previous map[string]instructionSection) (instructionOverride, error) {

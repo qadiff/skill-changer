@@ -71,7 +71,8 @@ func readAppliedState(path string) (loadState, error) {
 	return readState(root)
 }
 
-func load(rootPath string, requested []string, stdout io.Writer) error {
+// changeRoles unloads the worktree when no roles are requested.
+func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
 	rootPath, err := filepath.EvalSymlinks(rootPath)
 	if err != nil {
 		return err
@@ -82,13 +83,18 @@ func load(rootPath string, requested []string, stdout io.Writer) error {
 	}
 	defer root.Close()
 
-	cfg, err := readConfig(root)
-	if err != nil {
-		return err
-	}
-	roles, items, err := selectItems(cfg, requested)
-	if err != nil {
-		return err
+	var cfg config
+	var roles []string
+	var items map[string]string
+	if len(requested) > 0 {
+		cfg, err = readConfig(root)
+		if err != nil {
+			return err
+		}
+		roles, items, err = selectItems(cfg, requested)
+		if err != nil {
+			return err
+		}
 	}
 	unlock, err := lockState(root, false)
 	if err != nil {
@@ -105,8 +111,17 @@ func load(rootPath string, requested []string, stdout io.Writer) error {
 		return err
 	}
 	defer tx.discardStaging()
+
+	if len(requested) == 0 {
+		return unloadRoles(tx, previous, stdout)
+	}
+	return loadRoles(tx, cfg, previous, roles, items, stdout)
+}
+
+func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, items map[string]string, stdout io.Writer) error {
+	rootPath := tx.root.Name()
 	managed := previous.managedTargets()
-	placement := itemPlanner{root: root, rootPath: rootPath, scope: digestWithPermissions, link: cfg.SkillMode == skillModeLink, tx: tx}
+	placement := itemPlanner{root: tx.root, rootPath: rootPath, scope: digestWithPermissions, link: cfg.SkillMode == skillModeLink, tx: tx}
 	installed, _, err := placement.prepare(managed, cfg.Targets, items)
 	if err != nil {
 		return err
@@ -152,34 +167,9 @@ func load(rootPath string, requested []string, stdout io.Writer) error {
 	return nil
 }
 
-func unload(rootPath string, stdout io.Writer) error {
-	rootPath, err := filepath.EvalSymlinks(rootPath)
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-
-	unlock, err := lockState(root, false)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	previous, err := readState(root)
-	if err != nil {
-		return err
-	}
-
-	tx, err := newTransaction(root)
-	if err != nil {
-		return err
-	}
-	defer tx.discardStaging()
-
-	placement := itemPlanner{root: root, rootPath: rootPath, scope: digestWithPermissions, tx: tx}
+func unloadRoles(tx *transaction, previous loadState, stdout io.Writer) error {
+	rootPath := tx.root.Name()
+	placement := itemPlanner{root: tx.root, rootPath: rootPath, scope: digestWithPermissions, tx: tx}
 	_, actions, err := placement.prepare(previous.managedTargets(), nil, nil)
 	if err != nil {
 		return err

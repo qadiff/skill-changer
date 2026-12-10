@@ -95,7 +95,7 @@ func addWorktree(cwd string, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := load(created, roles, stdout); err != nil {
+	if err := changeRoles(created, roles, stdout); err != nil {
 		return fmt.Errorf("worktree created at %q, but role setup failed: %w", created, err)
 	}
 	return nil

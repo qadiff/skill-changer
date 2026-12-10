@@ -91,13 +91,13 @@ func TestInstructionsMergeOverlapAndScopeRoleEdits(t *testing.T) {
 	assertExcludes(t, review, "Implement the change.")
 }
 
-func TestLoadPreservesHandwrittenOverride(t *testing.T) {
+func TestLoadAndUnloadPreserveHandwrittenOverride(t *testing.T) {
 	root := testProject(t)
 	writeTestFile(t, root, overrideAgents, "Handwritten override\n")
-	requireCommandError(t, root, "instruction destination is already in use", "load", "review")
+	assertIncludes(t, command(t, root, "unload"), "Nothing loaded")
 	requireContents(t, root, overrideAgents, "Handwritten override\n")
 	absent(t, root, stateFilename)
-	absent(t, root, ".skill/code-review")
+	requireUnchangedAfterError(t, root, "instruction destination is already in use", "load", "review")
 }
 
 func TestLoadRebuildsAnInheritedGeneratedOverride(t *testing.T) {

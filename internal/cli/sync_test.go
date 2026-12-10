@@ -83,8 +83,7 @@ func TestSyncConflictsLeaveDestinationUnchanged(t *testing.T) {
 			} else {
 				writeTestFile(t, source, "z-conflict/SKILL.md", "Upstream\n")
 			}
-			requireUnchangedAfterError(t, root, tc.conflict, append(args, "--dry-run")...)
-			requireUnchangedAfterError(t, root, tc.conflict, args...)
+			requireSyncUnchangedAfterError(t, root, tc.conflict, args...)
 		})
 	}
 }
@@ -103,8 +102,7 @@ func TestSyncRejectsInvalidSavedState(t *testing.T) {
 			writeTestFile(t, root, "source/skill.md", "Updated\n")
 			writeTestFile(t, root, "target/"+syncFilename, tc.state)
 
-			requireUnchangedAfterError(t, root, tc.message, append(args, "--dry-run")...)
-			requireUnchangedAfterError(t, root, tc.message, args...)
+			requireSyncUnchangedAfterError(t, root, tc.message, args...)
 		})
 	}
 }
@@ -247,8 +245,7 @@ func TestSyncResolvesTargetParentLinks(t *testing.T) {
 			symlinkTest(t, filepath.Join(root, tc.link), filepath.Join(root, "alias"))
 			args := []string{"sync", "--source", "source", "--target", tc.target}
 			if tc.conflict != "" {
-				requireUnchangedAfterError(t, root, tc.conflict, append(args, "--dry-run")...)
-				requireUnchangedAfterError(t, root, tc.conflict, args...)
+				requireSyncUnchangedAfterError(t, root, tc.conflict, args...)
 				return
 			}
 			before := treeSnapshot(t, root)
@@ -258,6 +255,12 @@ func TestSyncResolvesTargetParentLinks(t *testing.T) {
 			requireContents(t, root, "output/nested/skill.md", "Skill\n")
 		})
 	}
+}
+
+func requireSyncUnchangedAfterError(t *testing.T, root, message string, args ...string) {
+	t.Helper()
+	requireUnchangedAfterError(t, root, message, append(slices.Clone(args), "--dry-run")...)
+	requireUnchangedAfterError(t, root, message, args...)
 }
 
 func TestSyncReconcilesAfterDestinationPermissionsChange(t *testing.T) {

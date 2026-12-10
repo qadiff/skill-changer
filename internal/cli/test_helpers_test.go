@@ -69,6 +69,12 @@ func symlinkTest(t *testing.T, target, link string) {
 	}
 }
 
+func requireSymlinks(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	symlinkTest(t, dir, filepath.Join(dir, "probe"))
+}
+
 func command(t *testing.T, cwd string, args ...string) string {
 	t.Helper()
 	var out, stderr bytes.Buffer

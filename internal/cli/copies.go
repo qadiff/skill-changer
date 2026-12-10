@@ -195,33 +195,11 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 	if source == "" {
 		return "", nil
 	}
-	if p.link {
-		if err := walkItem(source, nil); err != nil {
-			return "", err
-		}
-		if digest := linkStatePrefix + source; digest == current {
-			return digest, nil
-		}
-		item.Stage = p.tx.stagePath()
-		var err error
-		if runtime.GOOS == "windows" {
-			// os.Root.Symlink cannot infer the type of an absolute Windows target.
-			err = os.Symlink(source, filepath.Join(p.rootPath, item.Stage))
-		} else {
-			err = p.root.Symlink(source, item.Stage)
-		}
-		if err != nil {
-			return "", fmt.Errorf("link skill %q (set skill_mode = %q to copy skills): %w", item.Path, skillModeCopy, err)
-		}
-		link, err := p.root.Readlink(item.Stage)
-		if err != nil {
-			return "", err
-		}
-		item.NewLink = link
-		return linkStatePrefix + link, nil
-	}
 	if p.tx == nil {
 		return itemDigest(source, p.scope)
+	}
+	if p.link {
+		return p.prepareLink(item, source, current)
 	}
 	// For sync, copying does not affect the digest. Selected worktree skills
 	// include permissions, which may change when the staging files are created.
@@ -237,6 +215,31 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 		return "", err
 	}
 	return itemDigest(staged, p.scope)
+}
+
+func (p itemPlanner) prepareLink(item *change, source, current string) (string, error) {
+	if err := walkItem(source, nil); err != nil {
+		return "", err
+	}
+	if digest := linkStatePrefix + source; digest == current {
+		return digest, nil
+	}
+	item.Stage = p.tx.stagePath()
+	var err error
+	if runtime.GOOS == "windows" {
+		// os.Root.Symlink cannot infer the type of an absolute Windows target.
+		err = os.Symlink(source, filepath.Join(p.rootPath, item.Stage))
+	} else {
+		err = p.root.Symlink(source, item.Stage)
+	}
+	if err != nil {
+		return "", fmt.Errorf("link skill %q (set skill_mode = %q to copy skills): %w", item.Path, skillModeCopy, err)
+	}
+	item.NewLink, err = p.root.Readlink(item.Stage)
+	if err != nil {
+		return "", err
+	}
+	return linkStatePrefix + item.NewLink, nil
 }
 
 func (p itemPlanner) inspect(path string, allowLeafLink bool) (fs.FileInfo, error) {

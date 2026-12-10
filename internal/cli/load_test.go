@@ -88,12 +88,12 @@ func TestLoadSwitchesRolesAndKeepsFolderInstructions(t *testing.T) {
 }
 
 func TestLoadLinksByDefaultAndMigratesBetweenModes(t *testing.T) {
+	requireSymlinks(t)
 	root := testProject(t)
 	shared := filepath.Join(t.TempDir(), "shared-library")
-	if err := copyItem(filepath.Join(root, "library"), shared); err != nil {
+	if err := os.CopyFS(shared, os.DirFS(filepath.Join(root, "library"))); err != nil {
 		t.Fatal(err)
 	}
-	symlinkTest(t, shared, filepath.Join(root, "link-probe"))
 	linkedConfig := strings.Replace(defaultTestConfig, `source = "library"`, fmt.Sprintf("source = %q", filepath.ToSlash(shared)), 1)
 	writeTestFile(t, root, configFilename, linkedConfig)
 
@@ -152,7 +152,7 @@ func TestLoadDoesNotReplaceEditedCopiesOrRetargetedLinks(t *testing.T) {
 	})
 	t.Run("retargeted link", func(t *testing.T) {
 		root := testProject(t)
-		symlinkTest(t, filepath.Join(root, "library"), filepath.Join(root, "link-probe"))
+		requireSymlinks(t)
 		writeTestFile(t, root, configFilename, defaultTestConfig)
 		command(t, root, "load", "backend")
 		path := filepath.Join(root, ".skill", "backend")
@@ -182,6 +182,14 @@ skills = [%q]
 			requireUnchangedAfterError(t, root, "have the same destination name", "load", "one", "two")
 		})
 	}
+}
+
+func TestLoadRejectsMissingOrUnknownRoles(t *testing.T) {
+	root := testProject(t)
+	command(t, root, "load", "review")
+
+	requireUnchangedAfterError(t, root, "load requires at least one role", "load")
+	requireUnchangedAfterError(t, root, `unknown role "unknown"`, "load", "implement", "unknown")
 }
 
 func TestLoadAcceptsEquivalentSkillSources(t *testing.T) {

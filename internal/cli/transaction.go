@@ -85,7 +85,7 @@ func (tx *transaction) commit() error {
 	if err := tx.publishJournal(); err != nil {
 		return err
 	}
-	err := tx.applyChanges(len(tx.changes))
+	err := tx.applyChanges()
 	if err == nil {
 		err = finishTransaction(tx.root)
 	}
@@ -95,10 +95,10 @@ func (tx *transaction) commit() error {
 	return nil
 }
 
-func (tx *transaction) applyChanges(count int) error {
-	for i, item := range tx.changes[:count] {
-		if err := tx.apply(i, item); err != nil {
-			return fmt.Errorf("apply %q: %w", item.Path, err)
+func (tx *transaction) applyChanges() error {
+	for i := range tx.changes {
+		if err := tx.apply(i); err != nil {
+			return fmt.Errorf("apply %q: %w", tx.changes[i].Path, err)
 		}
 	}
 	return nil
@@ -121,7 +121,8 @@ func (tx *transaction) publishJournal() error {
 	return nil
 }
 
-func (tx *transaction) apply(index int, item change) error {
+func (tx *transaction) apply(index int) error {
+	item := tx.changes[index]
 	info, err := inspectChangePath(tx.root, item.Path, item.OldLink)
 	if err != nil {
 		return err

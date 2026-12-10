@@ -92,25 +92,18 @@ func TestRecoveryResumesAnInterruptedRollback(t *testing.T) {
 
 func TestRecoveryRestoresManagedSkillLinks(t *testing.T) {
 	root := testProject(t)
-	symlinkTest(t, filepath.Join(root, "library"), filepath.Join(root, "link-probe"))
+	requireSymlinks(t)
 	writeTestFile(t, root, configFilename, defaultTestConfig)
 	command(t, root, "load", "review")
 	before := treeSnapshot(t, root)
 	tx := openTestTransaction(t, root)
-	cfg, err := readConfig(tx.root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	old, err := readState(tx.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, items, err := selectItems(cfg, []string{"implement"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	placement := itemPlanner{root: tx.root, rootPath: tx.root.Name(), scope: digestWithPermissions, link: cfg.SkillMode == skillModeLink, tx: tx}
-	if _, _, err := placement.prepare(old.managedTargets(), cfg.Targets, items); err != nil {
+	items := map[string]string{"implement": filepath.Join(tx.root.Name(), "library", "implement")}
+	placement := itemPlanner{root: tx.root, rootPath: tx.root.Name(), scope: digestWithPermissions, link: true, tx: tx}
+	if _, _, err := placement.prepare(old.managedTargets(), []string{".skill"}, items); err != nil {
 		t.Fatal(err)
 	}
 	installTestChanges(t, tx, len(tx.changes))
@@ -176,8 +169,10 @@ func installTestChanges(t *testing.T, tx *transaction, count int) {
 	if err := tx.publishJournal(); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.applyChanges(count); err != nil {
-		t.Fatal(err)
+	for i := range count {
+		if err := tx.apply(i); err != nil {
+			t.Fatalf("apply test change %d: %v", i, err)
+		}
 	}
 }
 

@@ -91,7 +91,7 @@ func run(cwd string, args []string, stdout, stderr io.Writer, version string) er
 		if err != nil {
 			return err
 		}
-		return load(root, args, stdout)
+		return changeRoles(root, args, stdout)
 	case "unload":
 		if len(args) != 0 {
 			return errors.New("usage: " + unloadUsage)
@@ -100,7 +100,7 @@ func run(cwd string, args []string, stdout, stderr io.Writer, version string) er
 		if err != nil {
 			return err
 		}
-		return unload(root, stdout)
+		return changeRoles(root, nil, stdout)
 	case "status":
 		return statusCommand(cwd, args, stdout)
 	case "worktree":
