@@ -18,11 +18,11 @@ const (
 	endMarker       = markerPrefix + "end" + markerSuffix
 )
 
-func renderInstructions(sections map[string]instructionSection, roles []string) string {
+func renderInstructions(sections map[string]instructionSection, order []string) string {
 	var body strings.Builder
 	body.WriteString(generatedHeader + "\n")
 	hasInstructions := false
-	for _, name := range append([]string{""}, roles...) {
+	for _, name := range order {
 		section, exists := sections[name]
 		if !exists {
 			continue
@@ -48,7 +48,7 @@ func parseInstructions(text string) (map[string]string, error) {
 	var unmarked strings.Builder
 	var name string
 	sectionStart, offset := -1, 0
-	for line := range strings.SplitAfterSeq(text, "\n") {
+	for line := range strings.Lines(text) {
 		lineStart := offset
 		offset += len(line)
 		marker := strings.TrimSuffix(line, "\n")

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -102,24 +103,20 @@ func requireUnchangedAfterError(t *testing.T, root, message string, args ...stri
 func runConcurrently(t *testing.T, cwd string, commands ...[]string) {
 	t.Helper()
 	start := make(chan struct{})
-	results := make(chan error, len(commands))
-	for _, args := range commands {
-		go func() {
+	failures := make([]error, len(commands))
+	var workers sync.WaitGroup
+	for i, args := range commands {
+		workers.Go(func() {
 			<-start
-			err := run(cwd, args, io.Discard, io.Discard, "")
-			if err != nil {
-				err = fmt.Errorf("%v: %w", args, err)
+			if err := run(cwd, args, io.Discard, io.Discard, ""); err != nil {
+				failures[i] = fmt.Errorf("%v: %w", args, err)
 			}
-			results <- err
-		}()
+		})
 	}
 	close(start)
-	var failures error
-	for range commands {
-		failures = errors.Join(failures, <-results)
-	}
-	if failures != nil {
-		t.Fatal(failures)
+	workers.Wait()
+	if err := errors.Join(failures...); err != nil {
+		t.Fatal(err)
 	}
 }
 

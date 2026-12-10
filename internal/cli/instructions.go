@@ -63,12 +63,14 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	if err != nil {
 		return preparedInstructions{}, err
 	}
-	next.Sections, err = merge.sections(common, cfg.Roles, roles, override.sections)
+	// The empty section name holds the common instructions.
+	order := append([]string{""}, roles...)
+	next.Sections, err = merge.sections(common, cfg.Roles, order, override.sections)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
 
-	generated := renderInstructions(next.Sections, roles)
+	generated := renderInstructions(next.Sections, order)
 	override.preserveEdits(next.Sections)
 	if err := override.stage(tx, generated); err != nil {
 		return preparedInstructions{}, err
@@ -236,9 +238,9 @@ func overlayFolder(base, folder string) string {
 	return combined.String()
 }
 
-func (m *instructionMerge) sections(common string, roles map[string]role, selected []string, previous map[string]instructionSection) (map[string]instructionSection, error) {
-	sections := make(map[string]instructionSection, len(selected)+1)
-	for _, name := range append([]string{""}, selected...) {
+func (m *instructionMerge) sections(common string, roles map[string]role, order []string, previous map[string]instructionSection) (map[string]instructionSection, error) {
+	sections := make(map[string]instructionSection, len(order))
+	for _, name := range order {
 		label, desired := "common instructions", common
 		if name != "" {
 			source := roles[name].Instructions

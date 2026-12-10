@@ -10,16 +10,21 @@ import (
 )
 
 func TestGeneratedInstructionsRoundTrip(t *testing.T) {
+	const common = "Common guidance.\n"
+	const implementation = "Implementation guidance.\n\nSecond paragraph.\n"
 	sections := map[string]instructionSection{
-		"":       {Applied: "Common guidance.\n"},
-		"実装":     {Applied: "Implementation guidance.\n\nSecond paragraph.\n"},
+		"":       {Applied: common},
+		"実装":     {Applied: implementation},
 		"review": {Applied: ""},
 		"old":    {Applied: "An inactive role.\n"},
 	}
-	document := renderInstructions(sections, []string{"実装", "review"})
-	const emptyReview = "\n" + roleMarker + "cmV2aWV3" + markerSuffix + "\n" + endMarker + "\n"
-	if !strings.HasSuffix(document, emptyReview) {
-		t.Fatalf("expected empty review section after implementation guidance, got %q", document)
+	document := renderInstructions(sections, []string{"", "実装", "review"})
+	const wantDocument = generatedHeader + "\n\n" +
+		commonMarker + "\n" + common + endMarker + "\n\n" +
+		roleMarker + "5a6f6KOF" + markerSuffix + "\n" + implementation + endMarker + "\n\n" +
+		roleMarker + "cmV2aWV3" + markerSuffix + "\n" + endMarker + "\n"
+	if document != wantDocument {
+		t.Fatalf("rendered instructions = %q, want %q", document, wantDocument)
 	}
 	document += "\nLocal note outside a section."
 	got, err := parseInstructions(document)
@@ -27,8 +32,8 @@ func TestGeneratedInstructionsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"":       "Common guidance.\n\nLocal note outside a section.\n",
-		"実装":     "Implementation guidance.\n\nSecond paragraph.\n",
+		"":       common + "\nLocal note outside a section.\n",
+		"実装":     implementation,
 		"review": "",
 	}
 	if !maps.Equal(got, want) {
