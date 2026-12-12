@@ -220,7 +220,7 @@ func prepareGitignoreUpdate(root *os.Root, desired []string) (gitignoreUpdate, e
 	}
 	mode := os.FileMode(0o644)
 	if info != nil {
-		mode = info.Mode().Perm()
+		mode = info.mode
 	}
 	return gitignoreUpdate{content: data, mode: mode, added: len(missing)}, nil
 }

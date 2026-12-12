@@ -174,7 +174,7 @@ func TestSyncStagesOnlyChangedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	copies := itemPlanner{root: tx.root, rootPath: tx.root.Name(), scope: digestContents, tx: tx}
-	_, actions, err := copies.prepare(map[string]map[string]string{".": previous}, []string{"."}, items)
+	_, actions, err := copies.prepare(map[string]map[string]string{".": previous.Skills}, []string{"."}, items)
 	if err != nil {
 		t.Fatal(err)
 	}

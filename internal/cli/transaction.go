@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -18,11 +19,14 @@ const (
 var errDestinationChanged = errors.New("destination changed while applying updates")
 
 type change struct {
-	Path    string `json:"path"`
-	Stage   string `json:"stage,omitempty"`
-	HadOld  bool   `json:"had_old"`
-	OldLink string `json:"old_link,omitempty"`
-	NewLink string `json:"new_link,omitempty"`
+	Path      string      `json:"path"`
+	Stage     string      `json:"stage,omitempty"`
+	HadOld    bool        `json:"had_old"`
+	OldLink   string      `json:"old_link,omitempty"`
+	NewLink   string      `json:"new_link,omitempty"`
+	Scope     digestScope `json:"scope,omitempty"`
+	NewDigest string      `json:"new_digest,omitempty"`
+	oldDigest string      // Only needed before installing the staged item.
 }
 
 func changePaths(changes []change) []string {
@@ -34,47 +38,69 @@ func changePaths(changes []change) []string {
 }
 
 type transaction struct {
-	root    *os.Root
-	changes []change
-	staged  int
-	started bool
+	root        *os.Root
+	dir         string
+	changes     []change
+	staged      int
+	keepStaging bool
 }
 
 func newTransaction(root *os.Root) (*transaction, error) {
-	if err := root.Mkdir(pendingDirectory, 0o700); err != nil {
+	return beginTransaction(root, pendingDirectory)
+}
+
+func beginTransaction(root *os.Root, dir string) (*transaction, error) {
+	if err := root.Mkdir(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &transaction{root: root}, nil
+	return &transaction{root: root, dir: dir}, nil
 }
 
 func (tx *transaction) stagePath() string {
 	tx.staged++
-	return filepath.Join(pendingDirectory, fmt.Sprintf("new-%d", tx.staged))
+	return filepath.Join(tx.dir, fmt.Sprintf("new-%d", tx.staged))
 }
 
-func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, hadOld bool) error {
-	stage := tx.stagePath()
-	if err := tx.root.WriteFile(stage, data, mode); err != nil {
+func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, previous *fileVersion) error {
+	item := change{Path: path, HadOld: previous != nil, Scope: digestWithPermissions}
+	if previous != nil {
+		item.oldDigest = previous.digest
+	}
+	item.Stage = tx.stagePath()
+	if err := tx.root.WriteFile(item.Stage, data, mode); err != nil {
 		return err
 	}
-	tx.changes = append(tx.changes, change{Path: path, Stage: stage, HadOld: hadOld})
+	info, err := tx.root.Lstat(item.Stage)
+	if err != nil {
+		return err
+	}
+	installedMode := info.Mode().Perm()
+	if previous != nil && previous.mode == mode && installedMode != mode {
+		// Preserve existing permissions even with a more restrictive umask.
+		if err := tx.root.Chmod(item.Stage, mode); err != nil {
+			return err
+		}
+		installedMode = mode
+	}
+	item.NewDigest = fileDigest(data, installedMode)
+	tx.changes = append(tx.changes, item)
 	return nil
 }
 
-func (tx *transaction) stageFileWithExistingMode(path string, data []byte, mode os.FileMode, previous os.FileInfo) error {
+func (tx *transaction) stageFileWithExistingMode(path string, data []byte, mode os.FileMode, previous *fileVersion) error {
 	if previous != nil {
-		mode = previous.Mode().Perm()
+		mode = previous.mode
 	}
-	return tx.stageFile(path, data, mode, previous != nil)
+	return tx.stageFile(path, data, mode, previous)
 }
 
-func (tx *transaction) stageRemoval(path string) {
-	tx.changes = append(tx.changes, change{Path: path, HadOld: true})
+func (tx *transaction) stageRemoval(path string, previous *fileVersion) {
+	tx.changes = append(tx.changes, change{Path: path, HadOld: true, Scope: digestWithPermissions, oldDigest: previous.digest})
 }
 
 func (tx *transaction) discardStaging() {
-	if !tx.started {
-		_ = tx.root.RemoveAll(pendingDirectory)
+	if !tx.keepStaging {
+		_ = tx.root.RemoveAll(tx.dir)
 	}
 }
 
@@ -117,7 +143,7 @@ func (tx *transaction) publishJournal() error {
 	if err := tx.root.Rename(journalStage, journalFilename); err != nil {
 		return err
 	}
-	tx.started = true
+	tx.keepStaging = true
 	return nil
 }
 
@@ -131,7 +157,13 @@ func (tx *transaction) apply(index int) error {
 		return errDestinationChanged
 	}
 	if item.HadOld {
-		if err := tx.root.Rename(item.Path, backupPath(index)); err != nil {
+		backup := tx.backupPath(index)
+		if err := tx.root.Rename(item.Path, backup); err != nil {
+			return err
+		}
+		// Verify the actual item moved out of the way. A late edit will be
+		// restored from this backup when the transaction rolls back.
+		if err := item.verify(tx.root, backup, item.OldLink, item.oldDigest); err != nil {
 			return err
 		}
 	}
@@ -139,13 +171,13 @@ func (tx *transaction) apply(index int) error {
 		if err := tx.root.MkdirAll(filepath.Dir(item.Path), 0o755); err != nil {
 			return err
 		}
-		return tx.root.Rename(item.Stage, item.Path)
+		return installIntoEmptyPath(tx.root, item.Stage, item.Path)
 	}
 	return nil
 }
 
-func backupPath(index int) string {
-	return filepath.Join(pendingDirectory, fmt.Sprintf("old-%d", index))
+func (tx *transaction) backupPath(index int) string {
+	return filepath.Join(tx.dir, fmt.Sprintf("old-%d", index))
 }
 
 func recoverTransaction(root *os.Root) error {
@@ -153,11 +185,11 @@ func recoverTransaction(root *os.Root) error {
 		return err
 	}
 	var changes []change
-	found, err := readJSONFile(root, journalFilename, &changes)
+	journal, err := readJSONFile(root, journalFilename, &changes)
 	if err != nil {
 		return err
 	}
-	if !found {
+	if journal == nil {
 		return root.RemoveAll(pendingDirectory)
 	}
 	for _, item := range changes {
@@ -168,16 +200,25 @@ func recoverTransaction(root *os.Root) error {
 			return errors.New("invalid path in transaction journal")
 		}
 	}
-	for i := len(changes) - 1; i >= 0; i-- {
-		if err := restoreChange(root, i, changes[i]); err != nil {
-			return fmt.Errorf("recover %q: %w", changes[i].Path, err)
-		}
+	tx := transaction{root: root, dir: pendingDirectory, changes: changes}
+	if err := tx.rollback(); err != nil {
+		return err
 	}
 	return finishTransaction(root)
 }
 
-func restoreChange(root *os.Root, index int, item change) error {
-	path := backupPath(index)
+func (tx *transaction) rollback() error {
+	for i := len(tx.changes) - 1; i >= 0; i-- {
+		if err := tx.restore(i); err != nil {
+			return fmt.Errorf("recover %q: %w", tx.changes[i].Path, err)
+		}
+	}
+	return nil
+}
+
+func (tx *transaction) restore(index int) error {
+	root, item := tx.root, tx.changes[index]
+	path := tx.backupPath(index)
 	backup, err := inspectChangePath(root, path, item.OldLink)
 	if err != nil {
 		return err
@@ -185,33 +226,99 @@ func restoreChange(root *os.Root, index int, item change) error {
 	if backup == nil && item.HadOld {
 		return nil
 	}
-	undoInstall := false
-	if item.Stage != "" {
-		staged, err := inspectChangePath(root, item.Stage, item.NewLink)
-		if err != nil {
-			return err
-		}
-		undoInstall = staged == nil
-	}
-	if !undoInstall && backup == nil {
-		return nil
-	}
-	var installedLink string
-	if undoInstall {
-		installedLink = item.NewLink
-	}
-	if _, err := inspectChangePath(root, item.Path, installedLink); err != nil {
+	current, err := inspectItemPath(root, item.Path, true)
+	if err != nil {
 		return err
 	}
-	if undoInstall {
-		// Return the item to staging so an interrupted rollback can tell
-		// that this installation was already undone.
-		if err := root.Rename(item.Path, item.Stage); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// A previous rollback may have linked the backup before being interrupted.
+	if backup != nil && os.SameFile(backup, current) {
+		return nil
+	}
+	if item.Stage != "" {
+		if err := item.undoInstall(root, current); err != nil {
 			return err
 		}
 	}
 	if backup != nil {
-		return root.Rename(path, item.Path)
+		return installIntoEmptyPath(root, path, item.Path)
+	}
+	return nil
+}
+
+func (item change) undoInstall(root *os.Root, current os.FileInfo) error {
+	staged, err := inspectChangePath(root, item.Stage, item.NewLink)
+	if err != nil {
+		return err
+	}
+	if staged != nil {
+		if !os.SameFile(staged, current) {
+			// Never installed, or already returned to staging during rollback.
+			return item.verify(root, item.Stage, item.NewLink, item.NewDigest)
+		}
+		// Installation was interrupted between linking and unlinking.
+		if err := root.Remove(item.Stage); err != nil {
+			return err
+		}
+	}
+	if current == nil {
+		return nil
+	}
+	if item.NewDigest == "" && item.NewLink == "" {
+		return errors.New("no digest in the recovery journal, move the file aside before retrying")
+	}
+	// Check the exact item moved, including edits made during recovery.
+	if err := root.Rename(item.Path, item.Stage); err != nil {
+		return err
+	}
+	if err := item.verify(root, item.Stage, item.NewLink, item.NewDigest); err != nil {
+		return errors.Join(fmt.Errorf("%w, move the edited item aside before retrying", err),
+			installIntoEmptyPath(root, item.Stage, item.Path))
+	}
+	return nil
+}
+
+func installIntoEmptyPath(root *os.Root, source, destination string) error {
+	info, err := inspectPath(root, destination)
+	if err != nil {
+		return err
+	}
+	if info != nil {
+		return errDestinationChanged
+	}
+	src, err := root.Lstat(source)
+	if err != nil {
+		return err
+	}
+	// Link fails atomically if another writer just created the destination.
+	// Directories and Windows directory symlinks require rename.
+	if !src.IsDir() && (runtime.GOOS != "windows" || src.Mode().IsRegular()) {
+		err := root.Link(source, destination)
+		switch {
+		case err == nil:
+			return root.Remove(source)
+		case errors.Is(err, os.ErrExist):
+			return errDestinationChanged
+		case !errors.Is(err, errors.ErrUnsupported):
+			return err
+		}
+	}
+	return root.Rename(source, destination)
+}
+
+func (item change) verify(root *os.Root, path, link, expected string) error {
+	if link != "" {
+		_, err := inspectChangePath(root, path, link)
+		return err
+	}
+	if expected == "" {
+		return nil
+	}
+	digest, err := itemDigest(filepath.Join(root.Name(), path), item.Scope)
+	if err != nil {
+		return err
+	}
+	if digest != expected {
+		return errDestinationChanged
 	}
 	return nil
 }

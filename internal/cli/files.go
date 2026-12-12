@@ -43,7 +43,14 @@ func inspectItemPath(root *os.Root, path string, allowLeafLink bool) (fs.FileInf
 	}
 }
 
-func readWorktreeFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
+// Keep the version of the bytes used for planning, even if the file changes
+// before its replacement is staged.
+type fileVersion struct {
+	mode   fs.FileMode
+	digest string
+}
+
+func readWorktreeFile(root *os.Root, path string) ([]byte, *fileVersion, error) {
 	info, err := inspectPath(root, path)
 	if err != nil || info == nil {
 		return nil, nil, err
@@ -52,7 +59,10 @@ func readWorktreeFile(root *os.Root, path string) ([]byte, fs.FileInfo, error) {
 		return nil, nil, fmt.Errorf("expected a regular file at %q", path)
 	}
 	data, err := root.ReadFile(path)
-	return data, info, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return data, &fileVersion{info.Mode().Perm(), fileDigest(data, info.Mode().Perm())}, nil
 }
 
 func lineEndingForAppend(text string) string {
@@ -89,6 +99,17 @@ const (
 	digestWithPermissions
 )
 
+func fileDigest(data []byte, mode fs.FileMode) string {
+	hash := sha256.New()
+	writeFileHeader(hash, ".", mode, int64(len(data)))
+	hash.Write(data)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func writeFileHeader(hash io.Writer, name string, permissions fs.FileMode, size int64) {
+	fmt.Fprintf(hash, "f %q %o %d\n", name, permissions, size)
+}
+
 func itemDigest(path string, scope digestScope) (string, error) {
 	hash := sha256.New()
 	err := walkItem(path, func(name, relative string, info fs.FileInfo) error {
@@ -101,7 +122,7 @@ func itemDigest(path string, scope digestScope) (string, error) {
 			fmt.Fprintf(hash, "d %q %o\n", relative, permissions)
 			return nil
 		}
-		fmt.Fprintf(hash, "f %q %o %d\n", relative, permissions, info.Size())
+		writeFileHeader(hash, relative, permissions, info.Size())
 		file, err := os.Open(name)
 		if err != nil {
 			return err

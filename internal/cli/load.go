@@ -12,6 +12,7 @@ import (
 )
 
 type loadState struct {
+	file         *fileVersion
 	Version      int                          `json:"version"`
 	Target       string                       `json:"target,omitempty"`
 	Targets      map[string]map[string]string `json:"targets,omitempty"`
@@ -33,10 +34,11 @@ func (s loadState) managedTargets() map[string]map[string]string {
 // readState returns a zero loadState when the state file is absent.
 func readState(root *os.Root) (loadState, error) {
 	var state loadState
-	exists, err := readJSONFile(root, stateFilename, &state)
-	if err != nil || !exists {
+	file, err := readJSONFile(root, stateFilename, &state)
+	if err != nil || file == nil {
 		return loadState{}, err
 	}
+	state.file = file
 	managed := state.managedTargets()
 	if state.Version != 1 || (len(managed) == 0 && (len(state.Skills) > 0 || len(state.Roles) > 0)) {
 		return loadState{}, errors.New("invalid skill-changer state")
@@ -150,7 +152,7 @@ func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, 
 	} else {
 		state.Targets = installed
 	}
-	if err := tx.stageState(stateFilename, state); err != nil {
+	if err := tx.stageState(stateFilename, state, previous.file); err != nil {
 		return err
 	}
 	if err := tx.commit(); err != nil {
@@ -179,11 +181,11 @@ func unloadRoles(tx *transaction, previous loadState, stdout io.Writer) error {
 		return err
 	}
 	if len(preserved.Sections) > 0 {
-		if err := tx.stageState(stateFilename, loadState{Version: 1, Instructions: preserved}); err != nil {
+		if err := tx.stageState(stateFilename, loadState{Version: 1, Instructions: preserved}, previous.file); err != nil {
 			return err
 		}
-	} else if previous.Version != 0 {
-		tx.stageRemoval(stateFilename)
+	} else if previous.file != nil {
+		tx.stageRemoval(stateFilename, previous.file)
 	}
 	if len(tx.changes) == 0 {
 		fmt.Fprintf(stdout, "Nothing loaded in %s\n", rootPath)

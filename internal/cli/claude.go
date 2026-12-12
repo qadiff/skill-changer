@@ -37,7 +37,7 @@ func prepareClaudeImport(tx *transaction, active bool, previous *claudeImportSta
 		return next, nil
 	}
 	if updated == "" && previous != nil && previous.Created {
-		tx.stageRemoval(claudeFilename)
+		tx.stageRemoval(claudeFilename, info)
 		return next, nil
 	}
 	return next, tx.stageFileWithExistingMode(claudeFilename, []byte(updated), 0o644, info)

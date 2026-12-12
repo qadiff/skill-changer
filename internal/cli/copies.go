@@ -179,6 +179,13 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		return "", "", fmt.Errorf("managed skill has local changes: %q", path)
 	}
 	if p.tx != nil {
+		item.Scope = p.scope
+		if item.OldLink == "" {
+			item.oldDigest = current
+		}
+		if item.NewLink == "" {
+			item.NewDigest = digest
+		}
 		p.tx.changes = append(p.tx.changes, item)
 	}
 	switch {

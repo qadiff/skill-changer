@@ -13,6 +13,7 @@ const syncFilename = stateDirectory + "/sync.json"
 const syncUsage = "skill-changer sync --source <directory> --target <directory> [--dry-run]"
 
 type syncState struct {
+	file    *fileVersion
 	Version int               `json:"version"`
 	Skills  map[string]string `json:"skills"`
 }
@@ -105,17 +106,17 @@ func syncTarget(cwd, path string) (string, bool, error) {
 	return target, exists, nil
 }
 
-// readSyncState returns the managed items, or nil when the sync manifest is absent.
-func readSyncState(root *os.Root) (map[string]string, error) {
+func readSyncState(root *os.Root) (syncState, error) {
 	var state syncState
-	found, err := readJSONFile(root, syncFilename, &state)
-	if err != nil || !found {
-		return nil, err
+	file, err := readJSONFile(root, syncFilename, &state)
+	if err != nil || file == nil {
+		return syncState{}, err
 	}
 	if state.Version != 1 {
-		return nil, errors.New("invalid sync state")
+		return syncState{}, errors.New("invalid sync state")
 	}
-	return state.Skills, validateManagedItems(".", state.Skills)
+	state.file = file
+	return state, validateManagedItems(".", state.Skills)
 }
 
 func syncLibrary(items map[string]string, target string, exists, preview bool, stdout io.Writer) error {
@@ -127,7 +128,7 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 	}
 	// Use a portable digest so the manifest survives checkout on another OS.
 	planner := itemPlanner{rootPath: target, scope: digestContents}
-	var previous map[string]string
+	var previous syncState
 	if exists {
 		root, err := os.OpenRoot(target)
 		if err != nil {
@@ -158,14 +159,14 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 		}
 	}
 
-	installedByTarget, actions, err := planner.prepare(map[string]map[string]string{".": previous}, []string{"."}, items)
+	installedByTarget, actions, err := planner.prepare(map[string]map[string]string{".": previous.Skills}, []string{"."}, items)
 	if err != nil {
 		return err
 	}
 	installed := installedByTarget["."]
 	summary := "Would sync"
 	if tx := planner.tx; tx != nil {
-		if err := tx.stageState(syncFilename, syncState{Version: 1, Skills: installed}); err != nil {
+		if err := tx.stageState(syncFilename, syncState{Version: 1, Skills: installed}, previous.file); err != nil {
 			return err
 		}
 		if err := tx.commit(); err != nil {

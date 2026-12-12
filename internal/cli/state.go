@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,15 +67,15 @@ func checkPendingTransaction(root *os.Root) error {
 	return err
 }
 
-func readJSONFile(root *os.Root, path string, value any) (bool, error) {
+func readJSONFile(root *os.Root, path string, value any) (*fileVersion, error) {
 	data, info, err := readWorktreeFile(root, path)
 	if err != nil || info == nil {
-		return info != nil, err
+		return nil, err
 	}
 	if err := json.Unmarshal(data, value); err != nil {
-		return true, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	return true, nil
+	return info, nil
 }
 
 func validateManagedItems(target string, items map[string]string) error {
@@ -101,17 +100,13 @@ func marshalJSONFile(value any) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-func (tx *transaction) stageState(path string, state any) error {
+func (tx *transaction) stageState(path string, state any, previous *fileVersion) error {
 	data, err := marshalJSONFile(state)
 	if err != nil {
 		return err
 	}
-	previous, info, err := readWorktreeFile(tx.root, path)
-	if err != nil {
-		return err
-	}
-	if info != nil && bytes.Equal(data, previous) {
+	if previous != nil && fileDigest(data, previous.mode) == previous.digest {
 		return nil
 	}
-	return tx.stageFile(path, data, 0o600, info != nil)
+	return tx.stageFile(path, data, 0o600, previous)
 }

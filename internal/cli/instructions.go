@@ -42,7 +42,7 @@ type preparedInstructions struct {
 
 type instructionOverride struct {
 	text     string
-	info     fs.FileInfo
+	info     *fileVersion
 	owned    bool
 	sections map[string]instructionSection
 }
@@ -130,7 +130,7 @@ func (o instructionOverride) preserveEdits(next map[string]instructionSection) {
 func (o instructionOverride) stage(tx *transaction, generated string) error {
 	switch {
 	case generated == "" && o.owned:
-		tx.stageRemoval(overrideAgents)
+		tx.stageRemoval(overrideAgents, o.info)
 	case generated != "" && o.info != nil && !o.owned:
 		return fmt.Errorf("instruction destination is already in use: %s", overrideAgents)
 	case generated != "" && generated != o.text:
@@ -379,7 +379,7 @@ func (m *instructionMerge) readInstructionMarkdown(path string, info fs.FileInfo
 	return text, nil
 }
 
-func worktreeMarkdown(root *os.Root, path string) (string, os.FileInfo, error) {
+func worktreeMarkdown(root *os.Root, path string) (string, *fileVersion, error) {
 	data, info, err := readWorktreeFile(root, path)
 	if err != nil || info == nil {
 		return "", nil, err

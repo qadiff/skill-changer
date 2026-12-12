@@ -129,9 +129,7 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 	command(t, root, syncArgs...)
 	beforeWrite := treeSnapshot(t, root)
 	tx := openTestTransaction(t, root)
-	if err := tx.stageFile("owned.md", []byte("Interrupted replacement\n"), 0o644, true); err != nil {
-		t.Fatal(err)
-	}
+	stageTestFile(t, tx, "owned.md", "Interrupted replacement\n")
 	installTestChanges(t, tx, 1)
 	for _, args := range [][]string{{"status"}, preview} {
 		requireUnchangedAfterError(t, root, "an operation was interrupted", args...)
