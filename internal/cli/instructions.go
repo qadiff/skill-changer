@@ -22,8 +22,8 @@ type instructionState struct {
 }
 
 type instructionSection struct {
-	Baseline string `json:"baseline"`
-	Applied  string `json:"applied"`
+	Baseline *string `json:"baseline,omitempty"` // Unknown for sections recovered without state.
+	Applied  string  `json:"applied"`
 }
 
 type instructionMerge struct {
@@ -49,7 +49,7 @@ type instructionOverride struct {
 
 func prepareInstructions(tx *transaction, cfg config, previous instructionState, roles, skillTargets []string) (preparedInstructions, error) {
 	firstChange := len(tx.changes)
-	override, err := readInstructionOverride(tx.root, previous.Sections)
+	override, err := readInstructionOverride(tx.root, previous.Sections, false)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
@@ -96,9 +96,19 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 }
 
 func prepareUnloadInstructions(tx *transaction, previous instructionState) (instructionState, error) {
-	override, err := readInstructionOverride(tx.root, previous.Sections)
+	override, err := readInstructionOverride(tx.root, previous.Sections, true)
 	if err != nil {
 		return instructionState{}, err
+	}
+	if override.owned && len(previous.Sections) == 0 && previous.Claude == nil {
+		// An inherited import block does not imply ownership of CLAUDE.md.
+		info, err := tx.root.Lstat(claudeFilename)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return instructionState{}, err
+		}
+		if info != nil && info.Mode().IsRegular() {
+			previous.Claude = &claudeImportState{}
+		}
 	}
 	if err := override.stage(tx, ""); err != nil {
 		return instructionState{}, err
@@ -121,7 +131,7 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 
 func (o instructionOverride) preserveEdits(next map[string]instructionSection) {
 	for name, section := range o.sections {
-		if _, exists := next[name]; !exists && section.Applied != section.Baseline {
+		if _, exists := next[name]; !exists && (section.Baseline == nil || section.Applied != *section.Baseline) {
 			next[name] = section
 		}
 	}
@@ -139,7 +149,7 @@ func (o instructionOverride) stage(tx *transaction, generated string) error {
 	return nil
 }
 
-func readInstructionOverride(root *os.Root, previous map[string]instructionSection) (instructionOverride, error) {
+func readInstructionOverride(root *os.Root, previous map[string]instructionSection, unloading bool) (instructionOverride, error) {
 	text, info, err := worktreeMarkdown(root, overrideAgents)
 	if err != nil {
 		return instructionOverride{}, err
@@ -150,17 +160,20 @@ func readInstructionOverride(root *os.Root, previous map[string]instructionSecti
 		owned:    strings.HasPrefix(text, generatedHeader+"\n"),
 		sections: previous,
 	}
-	if !override.owned || len(previous) == 0 {
+	// A fresh load rebuilds inherited guidance. Unload must save all sections
+	// when there is no baseline to distinguish local edits.
+	if !override.owned || (!unloading && len(previous) == 0) {
 		return override, nil
 	}
 	sections, err := parseInstructions(text)
 	if err != nil {
 		return instructionOverride{}, fmt.Errorf("%s: %w", overrideAgents, err)
 	}
-	override.sections = maps.Clone(previous)
+	override.sections = make(map[string]instructionSection, len(sections))
+	maps.Copy(override.sections, previous)
 	for name, applied := range sections {
 		section, known := previous[name]
-		if !known {
+		if !known && len(previous) != 0 {
 			return instructionOverride{}, fmt.Errorf("%s: unexpected instruction section %q", overrideAgents, name)
 		}
 		section.Applied = applied
@@ -253,12 +266,19 @@ func (m *instructionMerge) sections(common string, roles map[string]role, order 
 			}
 			label, desired = "role "+name, input.text
 		}
-		old := previous[name]
-		applied, err := m.text(label, old.Applied, old.Baseline, desired)
-		if err != nil {
-			return nil, err
+		applied := desired
+		old, exists := previous[name]
+		switch {
+		case old.Baseline != nil:
+			var err error
+			applied, err = m.text(label, old.Applied, *old.Baseline, desired)
+			if err != nil {
+				return nil, err
+			}
+		case exists:
+			applied = old.Applied
 		}
-		sections[name] = instructionSection{Baseline: desired, Applied: applied}
+		sections[name] = instructionSection{Baseline: &desired, Applied: applied}
 	}
 	return sections, nil
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -116,6 +117,60 @@ func TestLoadRebuildsAnInheritedGeneratedOverride(t *testing.T) {
 	assertIncludes(t, guidance, "Implement the change.", "Run pnpm test.")
 	assertExcludes(t, guidance, "Report review findings.")
 	assertIncludes(t, readTestFile(t, original, overrideAgents), "Report review findings.")
+}
+
+func TestUnloadRecoversInstructionsWithoutState(t *testing.T) {
+	original := testProject(t)
+	command(t, original, "load", "review")
+	guidance := readTestFile(t, original, overrideAgents)
+
+	root := testProject(t)
+	writeTestFile(t, root, claudeFilename, "Personal instructions.\n"+claudeImportBlock)
+	edited := strings.Replace(guidance, "Report review findings.", "Cite evidence.", 1)
+	writeTestFile(t, root, overrideAgents, edited+"\nLocal note.\n")
+
+	command(t, root, "unload")
+	absent(t, root, overrideAgents)
+	requireContents(t, root, claudeFilename, "Personal instructions.\n")
+	assertIncludes(t, command(t, root, "unload"), "Nothing loaded")
+
+	command(t, root, "load", "implement")
+	implementation := readTestFile(t, root, overrideAgents)
+	assertIncludes(t, implementation, "Local note.", "Implement the change.")
+	assertExcludes(t, implementation, "Cite evidence.")
+	command(t, root, "load", "review")
+	assertIncludes(t, readTestFile(t, root, overrideAgents), "Local note.", "Cite evidence.")
+}
+
+func TestUnloadRejectsMalformedInheritedOverride(t *testing.T) {
+	root := testProject(t)
+	writeTestFile(t, root, lockFilename, "")
+	writeTestFile(t, root, overrideAgents, generatedHeader+"\n"+commonMarker+"\nLocal note.\n")
+	writeTestFile(t, root, claudeFilename, claudeImportBlock)
+	requireUnchangedAfterError(t, root, "unterminated instruction section", "unload")
+}
+
+func TestUnloadKeepsOverrideEditedBeforeStaging(t *testing.T) {
+	root := testProject(t)
+	command(t, root, "load", "review")
+	tx := openTestTransaction(t, root)
+	state, err := readState(tx.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	override, err := readInstructionOverride(tx.root, state.Instructions.Sections, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := override.text + "Saved after reading.\n"
+	writeTestFile(t, root, overrideAgents, edited)
+	if err := override.stage(tx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.commit(); !errors.Is(err, errDestinationChanged) {
+		t.Fatalf("commit returned %v", err)
+	}
+	requireContents(t, root, overrideAgents, edited)
 }
 
 func TestLoadCombinesRuleDirectoryAndClaudeImport(t *testing.T) {
