@@ -269,8 +269,8 @@ func status(cwd string, all, asJSON bool, stdout io.Writer) error {
 		}
 		managed := state.managedTargets()
 		targets := slices.Sorted(maps.Keys(managed))
-		var primaryTarget string
-		if len(targets) > 0 {
+		primaryTarget := state.Target
+		if _, ok := managed[primaryTarget]; !ok && len(targets) > 0 {
 			primaryTarget = targets[0]
 		}
 		rows = append(rows, worktreeStatus{

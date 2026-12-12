@@ -56,6 +56,31 @@ func TestStatusJSONShowsAppliedSkills(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+func TestStatusJSONPreservesPrimaryMultiTarget(t *testing.T) {
+	root := testProject(t)
+	writeTestFile(t, root, configFilename, `targets = [".claude/skills", ".agents/skills"]`+"\n"+testConfig)
+	command(t, root, "load", "review")
+
+	requireStatusJSON(t, root, worktreeStatus{
+		Roles:   []string{"review"},
+		Skills:  []string{"backend", "code-review", "review-checklist.md"},
+		Target:  ".claude/skills",
+		Targets: []string{".agents/skills", ".claude/skills"},
+	})
+}
+
+func TestStatusJSONFallsBackWhenPrimaryTargetIsNotManaged(t *testing.T) {
+	root := testProject(t)
+	writeTestFile(t, root, stateFilename, `{"version":1,"target":".missing","targets":{".z":{},".a":{}}}`)
+
+	requireStatusJSON(t, root, worktreeStatus{
+		Roles:   []string{},
+		Skills:  []string{},
+		Target:  ".a",
+		Targets: []string{".a", ".z"},
+	})
+}
+
 func readStatusJSON(t *testing.T, root string) worktreeStatus {
 	t.Helper()
 	out := command(t, root, "status", "--json")
