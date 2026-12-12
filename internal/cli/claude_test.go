@@ -12,7 +12,7 @@ func applyClaudeImport(t *testing.T, root string, active bool, previous *claudeI
 	t.Helper()
 	tx := openTestTransaction(t, root)
 	defer tx.discardStaging()
-	state, err := prepareClaudeImport(tx, active, previous)
+	state, err := prepareClaudeImport(tx, active, previous, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestClaudeImportRejectsMalformedMarkersWithoutStaging(t *testing.T) {
 				root := t.TempDir()
 				writeTestFile(t, root, claudeFilename, tc.body)
 				tx := openTestTransaction(t, root)
-				if _, err := prepareClaudeImport(tx, active, &claudeImportState{}); err == nil {
+				if _, err := prepareClaudeImport(tx, active, &claudeImportState{}, nil); err == nil {
 					t.Errorf("accepted malformed markers with active=%t", active)
 				}
 				if len(tx.changes) != 0 {

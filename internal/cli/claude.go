@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -20,9 +22,27 @@ type claudeImportState struct {
 	Separator string `json:"separator,omitempty"`
 }
 
-func prepareClaudeImport(tx *transaction, active bool, previous *claudeImportState) (*claudeImportState, error) {
+// An inherited import block can be removed without taking ownership of the file.
+// Leave links and other non-regular files alone when no ownership was recorded.
+func inheritedClaudeImport(root *os.Root) (*claudeImportState, error) {
+	info, err := root.Lstat(claudeFilename)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, err
+	}
+	return &claudeImportState{}, nil
+}
+
+func prepareClaudeImport(tx *transaction, active bool, previous *claudeImportState, skillTargets []string) (*claudeImportState, error) {
 	if !active && previous == nil {
 		return nil, nil
+	}
+	for _, target := range skillTargets {
+		if target != "" && pathsOverlap(target, claudeFilename) {
+			return nil, fmt.Errorf("%s overlaps the skill target %q", claudeFilename, target)
+		}
 	}
 	data, info, err := readWorktreeFile(tx.root, claudeFilename)
 	if err != nil {

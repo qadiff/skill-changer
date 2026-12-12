@@ -142,6 +142,20 @@ func TestUnloadRecoversInstructionsWithoutState(t *testing.T) {
 	assertIncludes(t, readTestFile(t, root, overrideAgents), "Local note.", "Cite evidence.")
 }
 
+func TestUnloadLeavesInheritedClaudeSymlinkAlone(t *testing.T) {
+	root := testProject(t)
+	writeTestFile(t, root, overrideAgents, generatedHeader+"\n"+commonMarker+"\nLocal note.\n"+endMarker+"\n")
+	writeTestFile(t, root, "personal.md", claudeImportBlock)
+	symlinkTest(t, "personal.md", filepath.Join(root, claudeFilename))
+
+	command(t, root, "unload")
+	absent(t, root, overrideAgents)
+	requireContents(t, root, "personal.md", claudeImportBlock)
+	if target, err := os.Readlink(filepath.Join(root, claudeFilename)); err != nil || target != "personal.md" {
+		t.Fatalf("expected original CLAUDE.md link, got %q, %v", target, err)
+	}
+}
+
 func TestUnloadRejectsMalformedInheritedOverride(t *testing.T) {
 	root := testProject(t)
 	writeTestFile(t, root, lockFilename, "")
@@ -229,7 +243,7 @@ func TestInstructionMergeReusesSharedFilesWithinOneLoad(t *testing.T) {
 	path := t.TempDir()
 	writeTestFile(t, path, "rules/shared.md", "Original instructions.\n")
 	root := openTestRoot(t, path)
-	merge := instructionMerge{root: root, files: make(map[string]string)}
+	merge := instructionMerge{root: root}
 	common, err := merge.source("rules", true)
 	if err != nil {
 		t.Fatal(err)
