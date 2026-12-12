@@ -127,6 +127,15 @@ func TestInitUpdatesGitignoreIdempotently(t *testing.T) {
 	}
 }
 
+func TestInitPrintsEntriesForManualGitignoreUpdate(t *testing.T) {
+	root := t.TempDir()
+	out := command(t, root, "init", "--agent", "both")
+	assertIncludes(t, out, "add any missing entries below to .gitignore", "/.agents/skills/\n/.claude/skills/\n/.skill-changer/\n/AGENTS.override.md\n/CLAUDE.md\n")
+	assertExcludes(t, out, "--gitignore", "--force")
+	absent(t, root, gitignoreFilename)
+	absent(t, root, stateDirectory)
+}
+
 func TestInitRoundTripsPathsWithTOMLControlCharacters(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows filenames cannot contain ASCII control characters")
@@ -162,6 +171,67 @@ func TestInitRejectsInvalidGitignoreBeforeWritingConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertIncludes(t, command(t, root, args...), "Created skill-changer.toml", "Updated .gitignore")
+		})
+	}
+}
+
+func TestInitPreservesFilesWhenDestinationIsReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		readOnly string
+		config   bool
+		ignore   bool
+	}{
+		{"new config with read-only gitignore", gitignoreFilename, false, true},
+		{"existing config with read-only gitignore", gitignoreFilename, true, true},
+		{"read-only config with new gitignore", configFilename, true, false},
+		{"read-only config with existing gitignore", configFilename, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.config {
+				writeTestFile(t, root, configFilename, testConfig)
+			}
+			if tc.ignore {
+				writeTestFile(t, root, gitignoreFilename, "/keep/\n")
+			}
+			path := filepath.Join(root, tc.readOnly)
+			if err := os.Chmod(path, 0o444); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(path, 0o644); err != nil {
+					t.Error(err)
+				}
+			})
+			requireUnchangedAfterError(t, root, tc.readOnly, "init", "--force", "--gitignore")
+		})
+	}
+}
+
+func TestInitRestoresGitignoreWhenConfigInstallFails(t *testing.T) {
+	for _, name := range []string{"new gitignore", "existing gitignore"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if name == "existing gitignore" {
+				writeTestFile(t, dir, gitignoreFilename, "/keep/\n")
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			gitignore, err := prepareGitignoreUpdate(root, []string{"/.agents/skills/"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A directory appearing at the config path prevents installation.
+			writeTestFile(t, dir, configFilename+"/keep.md", "Keep\n")
+			before := treeSnapshot(t, dir)
+			if err := writeInitFiles(root, []byte(testConfig), nil, gitignore); err == nil {
+				t.Fatal("init unexpectedly replaced a directory")
+			}
+			requireTreeUnchanged(t, dir, before)
 		})
 	}
 }

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -54,17 +56,12 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	}
 	defer root.Close()
 
-	info, err := inspectPath(root, configFilename)
+	_, info, err := readWorktreeFile(root, configFilename)
 	if err != nil {
 		return err
 	}
-	if info != nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("expected a regular file at %q", configFilename)
-		}
-		if !*force {
-			return fmt.Errorf("%s already exists (use --force to overwrite)", configFilename)
-		}
+	if info != nil && !*force {
+		return fmt.Errorf("%s already exists (use --force to overwrite)", configFilename)
 	}
 
 	if cfg.Source == "" {
@@ -74,29 +71,69 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	entries := initGitignoreEntries(cfg.Targets, cfg.Claude)
 	var gitignore gitignoreUpdate
 	if *updateIgnore {
-		gitignore, err = prepareGitignoreUpdate(root, initGitignoreEntries(cfg.Targets, cfg.Claude))
+		gitignore, err = prepareGitignoreUpdate(root, entries)
 		if err != nil {
 			return err
 		}
 	}
 
-	if err := root.WriteFile(configFilename, content, 0o644); err != nil {
+	if err := writeInitFiles(root, content, info, gitignore); err != nil {
 		return err
-	}
-	if gitignore.added > 0 {
-		if err := root.WriteFile(gitignoreFilename, gitignore.content, gitignore.mode); err != nil {
-			return err
-		}
 	}
 	fmt.Fprintf(stdout, "Created %s in %s\n", configFilename, rootPath)
 	if gitignore.added > 0 {
 		fmt.Fprintf(stdout, "Updated .gitignore (%d entries added)\n", gitignore.added)
 	} else if !*updateIgnore {
-		fmt.Fprintln(stdout, "Tip: ignore generated paths in .gitignore (or re-run with --gitignore).")
+		fmt.Fprintln(stdout, "To ignore generated paths, add any missing entries below to .gitignore.")
+		fmt.Fprintln(stdout, strings.Join(entries, "\n"))
 	}
 	return nil
+}
+
+// Init has no state directory yet. Reuse the update and rollback logic in a
+// private directory without publishing a worktree journal.
+func writeInitFiles(root *os.Root, content []byte, previous *fileVersion, gitignore gitignoreUpdate) error {
+	tx, err := beginTransaction(root, ".skill-changer-init-"+rand.Text())
+	if err != nil {
+		return err
+	}
+	defer tx.discardStaging()
+	if gitignore.added > 0 {
+		if err := tx.stageInitFile(gitignoreFilename, gitignore.content, gitignore.previous); err != nil {
+			return err
+		}
+	}
+	if err := tx.stageInitFile(configFilename, content, previous); err != nil {
+		return err
+	}
+	if err := tx.applyChanges(); err != nil {
+		if restoreErr := tx.rollback(); restoreErr != nil {
+			tx.keepStaging = true // Leave the backups available for manual recovery.
+			return errors.Join(err, fmt.Errorf("backups retained in %q: %w", tx.dir, restoreErr))
+		}
+		return err
+	}
+	return nil
+}
+
+func (tx *transaction) stageInitFile(path string, data []byte, previous *fileVersion) error {
+	if previous != nil {
+		// A rename alone can replace a read-only file.
+		if previous.mode&0o222 == 0 {
+			return &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		}
+		file, err := tx.root.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		if err := file.Close(); err != nil {
+			return err
+		}
+	}
+	return tx.stageFileWithExistingMode(path, data, 0o644, previous)
 }
 
 func detectSourceDirectory(root *os.Root) string {
@@ -186,9 +223,9 @@ func initGitignoreEntries(targets []string, claude bool) []string {
 }
 
 type gitignoreUpdate struct {
-	content []byte
-	mode    os.FileMode
-	added   int
+	content  []byte
+	previous *fileVersion
+	added    int
 }
 
 func prepareGitignoreUpdate(root *os.Root, desired []string) (gitignoreUpdate, error) {
@@ -218,9 +255,5 @@ func prepareGitignoreUpdate(root *os.Root, desired []string) (gitignoreUpdate, e
 		data = append(data, entry...)
 		data = append(data, newline...)
 	}
-	mode := os.FileMode(0o644)
-	if info != nil {
-		mode = info.mode
-	}
-	return gitignoreUpdate{content: data, mode: mode, added: len(missing)}, nil
+	return gitignoreUpdate{content: data, previous: info, added: len(missing)}, nil
 }
