@@ -57,8 +57,7 @@ func TestStatusJSONShowsAppliedSkills(t *testing.T) {
 }
 
 func TestStatusJSONPreservesPrimaryMultiTarget(t *testing.T) {
-	root := testProject(t)
-	writeTestFile(t, root, configFilename, `targets = [".claude/skills", ".agents/skills"]`+"\n"+testConfig)
+	root := testProjectWithConfig(t, `targets = [".claude/skills", ".agents/skills"]`+"\n"+testConfig)
 	command(t, root, "load", "review")
 
 	requireStatusJSON(t, root, worktreeStatus{
@@ -117,10 +116,10 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 	root := testProject(t)
 	source := t.TempDir()
 	writeTestFile(t, source, "owned.md", "Original\n")
-	syncArgs := []string{"sync", "--source", source, "--target", "."}
-	preview := append(syncArgs, "--dry-run")
+	sync := syncArgs(source, ".")
+	preview := append(sync, "--dry-run")
 	command(t, root, "load", "review")
-	command(t, root, syncArgs...)
+	command(t, root, sync...)
 
 	// A Git checkout can contain the manifests with no lock file yet.
 	if err := os.Remove(filepath.Join(root, lockFilename)); err != nil {
@@ -132,7 +131,7 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 	requireTreeUnchanged(t, root, withoutLock)
 
 	// Re-create the lock and simulate a writer interrupted during installation.
-	command(t, root, syncArgs...)
+	command(t, root, sync...)
 	beforeWrite := treeSnapshot(t, root)
 	tx := openTestTransaction(t, root)
 	stageTestFile(t, tx, "owned.md", "Interrupted replacement\n")
@@ -141,7 +140,7 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 		requireUnchangedAfterError(t, root, "an operation was interrupted", args...)
 	}
 
-	command(t, root, syncArgs...)
+	command(t, root, sync...)
 	requireTreeUnchanged(t, root, beforeWrite)
 }
 

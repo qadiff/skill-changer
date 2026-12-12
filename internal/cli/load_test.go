@@ -5,59 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
-
-const testConfig = "skill_mode = \"copy\"\n" + defaultTestConfig
-
-const multiTargetTestConfig = `targets = [".agents/skills", ".claude/skills"]
-claude = true
-` + testConfig
-
-const defaultTestConfig = `
-source = "library"
-agents_base = "instructions/common.md"
-
-[roles.backend]
-skills = ["./backend"]
-
-[roles.review]
-skills = ["backend", "code-review", "review-checklist.md"]
-instructions = "instructions/review.md"
-
-[roles.implement]
-skills = ["implement"]
-instructions = "instructions/implement.md"
-
-[roles.db-debug]
-skills = ["db-debug"]
-`
-
-func testProject(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	files := map[string]string{
-		configFilename:                        testConfig,
-		"library/backend/SKILL.md":            "Backend skill\n",
-		"library/backend/references/notes.md": "Nested content\n",
-		"library/code-review/SKILL.md":        "Review skill\n",
-		"library/review-checklist.md":         "Review checklist\n",
-		"library/implement/SKILL.md":          "Implement skill\n",
-		"library/db-debug/SKILL.md":           "DB debug skill\n",
-		"instructions/common.md":              "# Common\n\nRun npm test.\n\nKeep examples current.\n",
-		"instructions/review.md":              "Report review findings.\n",
-		"instructions/implement.md":           "Implement the change.\n",
-		folderAgents:                          "# Common\n\nRun pnpm test.\n\nKeep examples current.\n",
-		".gitignore":                          "/.skill/\n/.skill-changer/\n/AGENTS.override.md\n",
-	}
-	for name, content := range files {
-		writeTestFile(t, root, name, content)
-	}
-	return root
-}
 
 func TestLoadSwitchesRolesAndKeepsFolderInstructions(t *testing.T) {
 	root := testProject(t)
@@ -144,8 +95,7 @@ func TestLoadLinksByDefaultAndMigratesBetweenModes(t *testing.T) {
 
 func TestRetargetedSkillLinkSurvivesLoadAndUnload(t *testing.T) {
 	requireSymlinks(t)
-	root := testProject(t)
-	writeTestFile(t, root, configFilename, defaultTestConfig)
+	root := testProjectWithConfig(t, defaultTestConfig)
 	command(t, root, "load", "backend")
 	path := filepath.Join(root, ".skill", "backend")
 	if err := os.Remove(path); err != nil {
@@ -236,8 +186,7 @@ func TestLoadReconcilesChangesToSkillTarget(t *testing.T) {
 		{"previous target as source", ".skill", ".new-skills", ".skill", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
-			writeTestFile(t, root, configFilename, fmt.Sprintf("target = %q\n%s", tc.previous, testConfig))
+			root := testProjectWithConfig(t, fmt.Sprintf("target = %q\n%s", tc.previous, testConfig))
 			command(t, root, "load", "backend")
 			cfg := strings.Replace(testConfig, `source = "library"`, fmt.Sprintf("source = %q", tc.source), 1)
 			writeTestFile(t, root, configFilename, fmt.Sprintf("target = %q\n%s", tc.target, cfg))
@@ -296,19 +245,9 @@ func TestLoadPreservesEditedSkillCopies(t *testing.T) {
 }
 
 func TestLoadKeepsLocalPermissionChanges(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix permissions are required")
-	}
 	root := testProject(t)
 	command(t, root, "load", "backend")
-	path := filepath.Join(root, ".skill", "backend", "SKILL.md")
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, info.Mode().Perm()^0o020); err != nil {
-		t.Fatal(err)
-	}
+	toggleGroupWrite(t, filepath.Join(root, ".skill", "backend", "SKILL.md"))
 	requireUnchangedAfterError(t, root, "managed skill has local changes", "load", "backend")
 }
 
@@ -384,25 +323,35 @@ func TestLoadSupportsMultipleTargets(t *testing.T) {
 	absent(t, root, ".claude/skills/implement")
 }
 
+func TestLoadRejectsSkillSourceInsideSecondTarget(t *testing.T) {
+	root := testProject(t)
+	command(t, root, "load", "review")
+	writeTestFile(t, root, configFilename, `targets = [".a", "library/backend"]`+"\n"+testConfig)
+	requireUnchangedAfterError(t, root, "skill source overlaps generated files", "load", "backend")
+}
+
 func TestLoadRejectsInvalidMultiTargetConfig(t *testing.T) {
+	const invalidTarget = "target must be a directory inside the worktree"
 	for _, tc := range []struct{ name, prefix, message string }{
-		{"both target and targets", "target = \".a\"\ntargets = [\".b\"]\n", "set either target or targets"},
-		{"empty targets", "targets = []\n", "targets must not be empty"},
-		{"duplicate targets", "targets = [\".agents/skills\", \".AGENTS/skills\"]\n", "overlap"},
-		{"duplicate after cleaning", "targets = [\".agents/skills\", \"./.agents/./skills\"]\n", "overlap"},
-		{"nested targets", "targets = [\".agents\", \".agents/skills\"]\n", "overlap"},
+		{"both target and targets", "target = \".a\"\ntargets = [\".b\"]", "set either target or targets"},
+		{"outside worktree", `targets = [".a", "../other"]`, invalidTarget},
+		{"reserved file", `targets = [".a", "AGENTS.md/skills"]`, invalidTarget},
+		{"git metadata", `targets = [".a", "nested/.git/skills"]`, invalidTarget},
+		{"state directory", `targets = [".a", ".skill-changer/skills"]`, invalidTarget},
+		{"empty targets", `targets = []`, "targets must not be empty"},
+		{"duplicate targets", `targets = [".agents/skills", ".AGENTS/skills"]`, "overlap"},
+		{"duplicate after cleaning", `targets = [".agents/skills", "./.agents/./skills"]`, "overlap"},
+		{"nested targets", `targets = [".agents", ".agents/skills"]`, "overlap"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
-			writeTestFile(t, root, configFilename, tc.prefix+testConfig)
+			root := testProjectWithConfig(t, tc.prefix+"\n"+testConfig)
 			requireUnchangedAfterError(t, root, tc.message, "load", "backend")
 		})
 	}
 }
 
 func TestUnloadRemovesManagedFilesAndPreservesUserEdits(t *testing.T) {
-	root := testProject(t)
-	writeTestFile(t, root, configFilename, multiTargetTestConfig)
+	root := testProjectWithConfig(t, multiTargetTestConfig)
 	writeTestFile(t, root, ".agents/skills/personal/SKILL.md", "Keep me\n")
 	writeTestFile(t, root, claudeFilename, "# Project Claude Notes\n")
 
@@ -441,8 +390,7 @@ func TestUnloadRefusesModifiedManagedSkills(t *testing.T) {
 }
 
 func TestUnloadWorksWithoutConfig(t *testing.T) {
-	root := testProject(t)
-	writeTestFile(t, root, configFilename, "claude = true\n"+testConfig)
+	root := testProjectWithConfig(t, "claude = true\n"+testConfig)
 	command(t, root, "load", "backend")
 	if err := os.Remove(filepath.Join(root, configFilename)); err != nil {
 		t.Fatal(err)

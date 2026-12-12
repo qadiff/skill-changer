@@ -3,11 +3,21 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func syncArgs(source, target string) []string {
+	return []string{"sync", "--source", source, "--target", target}
+}
+
+func requireSyncSummaryOnly(t *testing.T, out, summary string) {
+	t.Helper()
+	if !strings.HasPrefix(out, summary+" in ") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("expected only the summary %q, got %q", summary, out)
+	}
+}
 
 func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
 	root := t.TempDir()
@@ -23,8 +33,8 @@ func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
 	writeTestFile(t, source, "checklist.md", "Checklist\n")
 	writeTestFile(t, first, "personal/SKILL.md", "Personal\n")
 	library := treeSnapshot(t, source)
-	command(t, cwd, "sync", "--source", "../library", "--target", "../first")
-	command(t, cwd, "sync", "--source", source, "--target", second)
+	command(t, cwd, syncArgs("../library", "../first")...)
+	command(t, cwd, syncArgs(source, second)...)
 	for _, target := range []string{first, second} {
 		copied := treeSnapshot(t, target)
 		for path, want := range library {
@@ -43,7 +53,7 @@ func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
 		}
 	}
 	for _, target := range []string{second, first} {
-		command(t, cwd, "sync", "--source", source, "--target", target)
+		command(t, cwd, syncArgs(source, target)...)
 		requireContents(t, target, "backend/SKILL.md", "Updated\n")
 		requireContents(t, target, "new/SKILL.md", "New\n")
 		absent(t, target, "checklist.md")
@@ -66,7 +76,7 @@ func TestSyncConflictsLeaveDestinationUnchanged(t *testing.T) {
 			root := t.TempDir()
 			source := filepath.Join(root, "source")
 			target := filepath.Join(root, "target")
-			args := []string{"sync", "--source", source, "--target", target}
+			args := syncArgs(source, target)
 			writeTestFile(t, source, "z-conflict/SKILL.md", "Original\n")
 			if tc.managed {
 				command(t, root, args...)
@@ -93,7 +103,7 @@ func TestSyncRejectsInvalidSavedState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			args := []string{"sync", "--source", "source", "--target", "target"}
+			args := syncArgs("source", "target")
 			writeTestFile(t, root, "source/skill.md", "Original\n")
 			command(t, root, args...)
 			writeTestFile(t, root, "source/skill.md", "Updated\n")
@@ -104,6 +114,15 @@ func TestSyncRejectsInvalidSavedState(t *testing.T) {
 	}
 }
 
+func TestSyncDryRunLeavesMissingDestinationAbsent(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "source/skill.md", "Original\n")
+	before := treeSnapshot(t, root)
+	out := command(t, root, append(syncArgs("source", "missing/subdir"), "--dry-run")...)
+	assertIncludes(t, out, "Add skill.md\nWould sync 1 managed items")
+	requireTreeUnchanged(t, root, before)
+}
+
 func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -111,7 +130,7 @@ func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 	writeTestFile(t, source, "update.md", "Original\n")
 	writeTestFile(t, source, "remove.md", "Remove\n")
 	writeTestFile(t, source, "gone.md", "Remove from both trees\n")
-	args := []string{"sync", "--source", source, "--target", target}
+	args := syncArgs(source, target)
 	dryRun := append(args, "--dry-run")
 	command(t, root, args...)
 	writeTestFile(t, source, "update.md", "Updated\n")
@@ -129,22 +148,16 @@ func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 	const changes = "Add add.md\nRemove remove.md\nUpdate update.md\n"
 	assertIncludes(t, command(t, root, dryRun...), changes+"Would sync 2 managed items")
 	requireTreeUnchanged(t, target, before)
-	missing := filepath.Join(root, "missing")
-	command(t, root, "sync", "--source", source, "--target", missing, "--dry-run")
-	absent(t, root, "missing")
 	assertIncludes(t, command(t, root, args...), changes+"Synced 2 managed items")
 	before = treeSnapshot(t, target)
 	for _, tc := range []struct {
 		args    []string
 		summary string
 	}{
-		{dryRun, "Would sync 2 managed items in "},
-		{args, "Synced 2 managed items in "},
+		{dryRun, "Would sync 2 managed items"},
+		{args, "Synced 2 managed items"},
 	} {
-		out := command(t, root, tc.args...)
-		if !strings.HasPrefix(out, tc.summary) || strings.Count(out, "\n") != 1 {
-			t.Fatalf("expected only a summary for unchanged files, got %q", out)
-		}
+		requireSyncSummaryOnly(t, command(t, root, tc.args...), tc.summary)
 		requireTreeUnchanged(t, target, before)
 	}
 }
@@ -152,7 +165,7 @@ func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 func TestConcurrentSyncsShareDestinationState(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "source/backend/SKILL.md", "Original\n")
-	args := []string{"sync", "--source", "source", "--target", "target"}
+	args := syncArgs("source", "target")
 	runConcurrently(t, root, args, args)
 	requireContents(t, root, "target/backend/SKILL.md", "Original\n")
 }
@@ -161,7 +174,7 @@ func TestSyncStagesOnlyChangedItems(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "source/same/SKILL.md", "Unchanged\n")
 	writeTestFile(t, root, "source/edited.md", "Original\n")
-	command(t, root, "sync", "--source", "source", "--target", "target")
+	command(t, root, syncArgs("source", "target")...)
 	writeTestFile(t, root, "source/edited.md", "Updated\n")
 
 	tx := openTestTransaction(t, filepath.Join(root, "target"))
@@ -193,16 +206,13 @@ func TestSyncStagesOnlyChangedItems(t *testing.T) {
 
 func TestSyncRecordsChangesThatMatchTheSource(t *testing.T) {
 	root := t.TempDir()
-	args := []string{"sync", "--source", "source", "--target", "target"}
+	args := syncArgs("source", "target")
 	writeTestFile(t, root, "source/edited.md", "Original\n")
 	command(t, root, args...)
 	writeTestFile(t, root, "source/edited.md", "Matching edits\n")
 	writeTestFile(t, root, "target/edited.md", "Matching edits\n")
 
-	out := command(t, root, args...)
-	if !strings.HasPrefix(out, "Synced 1 managed items in ") || strings.Count(out, "\n") != 1 {
-		t.Fatalf("expected only a summary for matching edits, got %q", out)
-	}
+	requireSyncSummaryOnly(t, command(t, root, args...), "Synced 1 managed items")
 	requireContents(t, root, "target/edited.md", "Matching edits\n")
 
 	// The next removal succeeds only if sync recorded the matching content.
@@ -223,7 +233,7 @@ func TestSyncRejectsMissingSourceAndOverlapsBeforeWriting(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeTestFile(t, root, "source/skill/SKILL.md", "Original\n")
-			requireUnchangedAfterError(t, root, tc.message, "sync", "--source", tc.source, "--target", tc.target)
+			requireSyncUnchangedAfterError(t, root, tc.message, syncArgs(tc.source, tc.target)...)
 		})
 	}
 }
@@ -240,7 +250,7 @@ func TestSyncResolvesTargetParentLinks(t *testing.T) {
 			writeTestFile(t, root, "source/skill.md", "Skill\n")
 			writeTestFile(t, root, "output/.keep", "")
 			symlinkTest(t, filepath.Join(root, tc.link), filepath.Join(root, "alias"))
-			args := []string{"sync", "--source", "source", "--target", tc.target}
+			args := syncArgs("source", tc.target)
 			if tc.conflict != "" {
 				requireSyncUnchangedAfterError(t, root, tc.conflict, args...)
 				return
@@ -261,34 +271,24 @@ func requireSyncUnchangedAfterError(t *testing.T, root, message string, args ...
 }
 
 func TestSyncReconcilesAfterDestinationPermissionsChange(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix permission changes are required to simulate a different environment")
-	}
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
 	target := filepath.Join(root, "target")
 	writeTestFile(t, source, "update/SKILL.md", "Original\n")
 	writeTestFile(t, source, "update/references/notes.md", "Reference\n")
 	writeTestFile(t, source, "remove.md", "Remove\n")
-	command(t, root, "sync", "--source", source, "--target", target)
+	command(t, root, syncArgs(source, target)...)
 	writeTestFile(t, target, "personal.md", "Keep local data\n")
 
 	// A checkout or a different umask may preserve bytes but change modes.
 	for _, name := range []string{"update", "update/SKILL.md", "update/references", "update/references/notes.md", "remove.md"} {
-		path := filepath.Join(target, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(path, info.Mode().Perm()^0o020); err != nil {
-			t.Fatal(err)
-		}
+		toggleGroupWrite(t, filepath.Join(target, name))
 	}
 	writeTestFile(t, source, "update/SKILL.md", "Updated\n")
 	if err := os.Remove(filepath.Join(source, "remove.md")); err != nil {
 		t.Fatal(err)
 	}
-	command(t, root, "sync", "--source", source, "--target", target)
+	command(t, root, syncArgs(source, target)...)
 	requireContents(t, target, "update/SKILL.md", "Updated\n")
 	requireContents(t, target, "update/references/notes.md", "Reference\n")
 	absent(t, target, "remove.md")

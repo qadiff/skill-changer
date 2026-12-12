@@ -251,9 +251,8 @@ func TestRecoveryResumesAnInterruptedRollback(t *testing.T) {
 }
 
 func TestRecoveryRestoresManagedSkillLinks(t *testing.T) {
-	root := testProject(t)
 	requireSymlinks(t)
-	writeTestFile(t, root, configFilename, defaultTestConfig)
+	root := testProjectWithConfig(t, defaultTestConfig)
 	command(t, root, "load", "review")
 	before := treeSnapshot(t, root)
 	tx := openTestTransaction(t, root)

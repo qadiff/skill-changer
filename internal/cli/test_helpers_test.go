@@ -52,6 +52,20 @@ func requireContents(t *testing.T, root, name, want string) {
 	}
 }
 
+func toggleGroupWrite(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions are required")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, info.Mode().Perm()^0o020); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func requireFilePermissions(t *testing.T, path string, want fs.FileMode) {
 	t.Helper()
 	info, err := os.Stat(path)
@@ -165,16 +179,11 @@ func treeSnapshot(t *testing.T, root string) map[string]treeEntry {
 			return err
 		}
 		file := treeEntry{mode: info.Mode()}
-		path := filepath.Join(root, filepath.FromSlash(name))
 		switch {
 		case info.Mode().IsRegular():
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			file.content = string(data)
+			file.content = readTestFile(t, root, name)
 		case info.Mode()&os.ModeSymlink != 0:
-			target, err := os.Readlink(path)
+			target, err := os.Readlink(filepath.Join(root, name))
 			if err != nil {
 				return err
 			}
