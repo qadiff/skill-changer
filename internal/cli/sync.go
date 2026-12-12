@@ -159,11 +159,10 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 		}
 	}
 
-	installedByTarget, actions, err := planner.prepare(map[string]map[string]string{".": previous.Skills}, []string{"."}, items)
+	installed, actions, err := planner.prepareSync(previous.Skills, items)
 	if err != nil {
 		return err
 	}
-	installed := installedByTarget["."]
 	summary := "Would sync"
 	if tx := planner.tx; tx != nil {
 		if err := tx.stageState(syncFilename, syncState{Version: 1, Skills: installed}, previous.file); err != nil {
@@ -179,6 +178,11 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 	}
 	_, err = fmt.Fprintf(stdout, "%s %d managed items in %s\n", summary, len(installed), target)
 	return err
+}
+
+func (p itemPlanner) prepareSync(previous, items map[string]string) (map[string]string, []itemAction, error) {
+	installed, actions, err := p.prepare(targetSkills{".": previous}, []string{"."}, items)
+	return installed["."], actions, err
 }
 
 func checkInitialSync(root *os.Root, items map[string]string) error {

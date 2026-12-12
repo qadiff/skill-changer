@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 
@@ -25,7 +24,7 @@ func prepareSettings(tx *transaction, cfg config, skillTargets, instructionSourc
 		return nil
 	}
 	root := tx.root.Name()
-	destinations := slices.Sorted(maps.Keys(cfg.Settings))
+	destinations := sortedKeys(cfg.Settings)
 	// Defaults must remain readable after the staged outputs are installed.
 	outputs := slices.Concat(skillTargets, []string{stateDirectory}, destinations, changePaths(tx.changes))
 	firstSetting := len(tx.changes)

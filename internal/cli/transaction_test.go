@@ -89,13 +89,13 @@ func TestCommitKeepsSkillEditsAfterPlanning(t *testing.T) {
 				t.Fatal(err)
 			}
 			tx := openTestTransaction(t, root)
-			previous := map[string]map[string]string{".skill": {"review": hash}}
+			previous := targetSkills{".skill": {"review": hash}}
 			var items map[string]string
 			if !tc.remove {
 				writeTestFile(t, root, "library/review/SKILL.md", "Updated\n")
 				items = map[string]string{"review": filepath.Join(root, "library/review")}
 			}
-			p := itemPlanner{root: tx.root, rootPath: tx.root.Name(), scope: tc.scope, tx: tx}
+			p := tx.planner(tc.scope)
 			if _, _, err := p.prepare(previous, []string{".skill"}, items); err != nil {
 				t.Fatal(err)
 			}
@@ -230,7 +230,8 @@ func TestRecoveryRestoresManagedSkillLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := map[string]string{"implement": filepath.Join(tx.root.Name(), "library", "implement")}
-	placement := itemPlanner{root: tx.root, rootPath: tx.root.Name(), scope: digestWithPermissions, link: true, tx: tx}
+	placement := tx.planner(digestWithPermissions)
+	placement.link = true
 	if _, _, err := placement.prepare(old.managedTargets(), []string{".skill"}, items); err != nil {
 		t.Fatal(err)
 	}

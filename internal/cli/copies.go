@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +11,9 @@ import (
 )
 
 const linkStatePrefix = "link:"
+
+// targetSkills maps each destination directory to its managed skill digests.
+type targetSkills map[string]map[string]string
 
 type plannedItem struct {
 	source    string // Empty when an item is no longer selected.
@@ -25,6 +27,10 @@ type itemPlanner struct {
 	scope    digestScope
 	link     bool         // Install a symlink to the selected skill.
 	tx       *transaction // Nil for a preview.
+}
+
+func (tx *transaction) planner(scope digestScope) itemPlanner {
+	return itemPlanner{root: tx.root, rootPath: tx.root.Name(), scope: scope, tx: tx}
 }
 
 type itemAction struct {
@@ -59,50 +65,62 @@ func (m managedPaths) overlap(path string) string {
 
 type managedTargetList []managedPaths
 
+// Report the same conflict regardless of map iteration order.
+func firstConflict(a, b string) string {
+	if a == "" || (b != "" && b < a) {
+		return b
+	}
+	return a
+}
+
 func (list managedTargetList) overlap(path string) string {
 	var best string
 	for _, m := range list {
-		if conflict := m.overlap(path); conflict != "" && (best == "" || conflict < best) {
-			best = conflict
-		}
+		best = firstConflict(best, m.overlap(path))
 	}
 	return best
 }
 
-func (p itemPlanner) prepare(previous map[string]map[string]string, targets []string, items map[string]string) (map[string]map[string]string, []itemAction, error) {
+// Start with removals for every previously managed item. Selected skills
+// will be added to the plan or replace a removal at the same path.
+func (previous targetSkills) removalPlan(root string) (map[string]plannedItem, managedTargetList) {
 	plan := make(map[string]plannedItem)
 	old := make(managedTargetList, 0, len(previous))
 	for target, managed := range previous {
 		m := managedPaths{
-			directory: strings.ToLower(filepath.Join(p.rootPath, target)),
+			directory: strings.ToLower(filepath.Join(root, target)),
 			byName:    make(map[string]string, len(managed)),
 		}
 		for name, digest := range managed {
 			path := filepath.Join(target, name)
 			plan[path] = plannedItem{oldDigest: digest, managed: true}
 			m.byName[strings.ToLower(name)] = path
-			if m.first == "" || path < m.first {
-				m.first = path
-			}
+			m.first = firstConflict(m.first, path)
 		}
 		old = append(old, m)
 	}
+	return plan, old
+}
 
+func (p itemPlanner) prepare(previous targetSkills, targets []string, items map[string]string) (targetSkills, []itemAction, error) {
+	plan, old := previous.removalPlan(p.rootPath)
 	outputs := slices.Concat(targets, []string{stateDirectory, overrideAgents})
-	installed := make(map[string]map[string]string, len(targets))
-	names := slices.Sorted(maps.Keys(items))
-	for _, target := range targets {
+	installed := make(targetSkills, len(targets))
+	names := sortedKeys(items)
+	for i, target := range targets {
 		installed[target] = make(map[string]string, len(items))
 		for _, name := range names {
 			path, source := filepath.Join(target, name), items[name]
-			if overlapsAnyPath(p.rootPath, source, outputs) {
-				return nil, nil, fmt.Errorf("skill source overlaps generated files: %q", source)
+			conflict := old.overlap(filepath.Join(p.rootPath, path))
+			if conflict == path {
+				conflict = "" // Updating the same managed item is allowed.
 			}
-			conflict := old.overlap(source)
-			destinationConflict := old.overlap(filepath.Join(p.rootPath, path))
-			if destinationConflict != "" && destinationConflict != path &&
-				(conflict == "" || destinationConflict < conflict) {
-				conflict = destinationConflict
+			// Sources are shared by every target. Check them once.
+			if i == 0 {
+				if overlapsAnyPath(p.rootPath, source, outputs) {
+					return nil, nil, fmt.Errorf("skill source overlaps generated files: %q", source)
+				}
+				conflict = firstConflict(conflict, old.overlap(source))
 			}
 			if conflict != "" {
 				return nil, nil, fmt.Errorf("skill %q overlaps previous managed path %q", name, conflict)
@@ -122,7 +140,7 @@ func (p itemPlanner) prepare(previous map[string]map[string]string, targets []st
 	}
 
 	var actions []itemAction
-	for _, path := range slices.Sorted(maps.Keys(plan)) {
+	for _, path := range sortedKeys(plan) {
 		item := plan[path]
 		digest, verb, err := p.prepareItem(path, item)
 		if err != nil {
@@ -149,7 +167,7 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		return "", "", fmt.Errorf("skill destination is already in use: %q", path)
 	}
 
-	item := change{Path: path, HadOld: info != nil}
+	item := change{Path: path, HadOld: info != nil, Scope: p.scope}
 	var current string
 	switch {
 	case info == nil:
@@ -167,6 +185,7 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		if err != nil {
 			return "", "", err
 		}
+		item.oldDigest = current
 	}
 	digest, err := p.prepareReplacement(&item, plan.source, current)
 	if err != nil {
@@ -179,13 +198,6 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		return "", "", fmt.Errorf("managed skill has local changes: %q", path)
 	}
 	if p.tx != nil {
-		item.Scope = p.scope
-		if item.OldLink == "" {
-			item.oldDigest = current
-		}
-		if item.NewLink == "" {
-			item.NewDigest = digest
-		}
 		p.tx.changes = append(p.tx.changes, item)
 	}
 	switch {
@@ -221,7 +233,9 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 	if err := copyItem(source, staged); err != nil {
 		return "", err
 	}
-	return itemDigest(staged, p.scope)
+	digest, err := itemDigest(staged, p.scope)
+	item.NewDigest = digest
+	return digest, err
 }
 
 func (p itemPlanner) prepareLink(item *change, source, current string) (string, error) {

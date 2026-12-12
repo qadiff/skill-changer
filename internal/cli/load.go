@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,20 +12,20 @@ import (
 
 type loadState struct {
 	file         *fileVersion
-	Version      int                          `json:"version"`
-	Target       string                       `json:"target,omitempty"`
-	Targets      map[string]map[string]string `json:"targets,omitempty"`
-	Roles        []string                     `json:"roles"`
-	Skills       map[string]string            `json:"skills,omitempty"`
-	Instructions instructionState             `json:"instructions"`
+	Version      int               `json:"version"`
+	Target       string            `json:"target,omitempty"`
+	Targets      targetSkills      `json:"targets,omitempty"`
+	Roles        []string          `json:"roles"`
+	Skills       map[string]string `json:"skills,omitempty"`
+	Instructions instructionState  `json:"instructions"`
 }
 
-func (s loadState) managedTargets() map[string]map[string]string {
+func (s loadState) managedTargets() targetSkills {
 	if len(s.Targets) > 0 {
 		return s.Targets
 	}
 	if s.Target != "" {
-		return map[string]map[string]string{s.Target: s.Skills}
+		return targetSkills{s.Target: s.Skills}
 	}
 	return nil
 }
@@ -43,7 +42,7 @@ func readState(root *os.Root) (loadState, error) {
 	if state.Version != 1 || (len(managed) == 0 && (len(state.Skills) > 0 || len(state.Roles) > 0)) {
 		return loadState{}, errors.New("invalid skill-changer state")
 	}
-	targets := slices.Sorted(maps.Keys(managed))
+	targets := sortedKeys(managed)
 	for _, target := range targets {
 		if !validOutputPath(target) {
 			return loadState{}, errors.New("invalid skill-changer state")
@@ -123,12 +122,13 @@ func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
 func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, items map[string]string, stdout io.Writer) error {
 	rootPath := tx.root.Name()
 	managed := previous.managedTargets()
-	placement := itemPlanner{root: tx.root, rootPath: rootPath, scope: digestWithPermissions, link: cfg.SkillMode == skillModeLink, tx: tx}
+	placement := tx.planner(digestWithPermissions)
+	placement.link = cfg.SkillMode == skillModeLink
 	installed, _, err := placement.prepare(managed, cfg.Targets, items)
 	if err != nil {
 		return err
 	}
-	skillTargets := slices.Concat(cfg.Targets, slices.Sorted(maps.Keys(managed)))
+	skillTargets := slices.Concat(cfg.Targets, sortedKeys(managed))
 	instructions, err := prepareInstructions(tx, cfg, previous.Instructions, roles, skillTargets)
 	if err != nil {
 		return err
@@ -171,7 +171,7 @@ func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, 
 
 func unloadRoles(tx *transaction, previous loadState, stdout io.Writer) error {
 	rootPath := tx.root.Name()
-	placement := itemPlanner{root: tx.root, rootPath: rootPath, scope: digestWithPermissions, tx: tx}
+	placement := tx.planner(digestWithPermissions)
 	_, actions, err := placement.prepare(previous.managedTargets(), nil, nil)
 	if err != nil {
 		return err

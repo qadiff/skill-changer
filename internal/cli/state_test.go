@@ -69,16 +69,22 @@ func TestStatusJSONPreservesPrimaryMultiTarget(t *testing.T) {
 	})
 }
 
-func TestStatusJSONFallsBackWhenPrimaryTargetIsNotManaged(t *testing.T) {
-	root := testProject(t)
-	writeTestFile(t, root, stateFilename, `{"version":1,"target":".missing","targets":{".z":{},".a":{}}}`)
-
-	requireStatusJSON(t, root, worktreeStatus{
-		Roles:   []string{},
-		Skills:  []string{},
-		Target:  ".a",
-		Targets: []string{".a", ".z"},
-	})
+func TestStatusJSONFallsBackToFirstManagedTarget(t *testing.T) {
+	for _, tc := range []struct{ name, state string }{
+		{"missing primary", `{"version":1,"targets":{".z":{},".a":{}}}`},
+		{"unmanaged primary", `{"version":1,"target":".missing","targets":{".z":{},".a":{}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := testProject(t)
+			writeTestFile(t, root, stateFilename, tc.state)
+			requireStatusJSON(t, root, worktreeStatus{
+				Roles:   []string{},
+				Skills:  []string{},
+				Target:  ".a",
+				Targets: []string{".a", ".z"},
+			})
+		})
+	}
 }
 
 func readStatusJSON(t *testing.T, root string) worktreeStatus {

@@ -189,7 +189,7 @@ func listRoles(cwd string, verbose, asJSON bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	names := slices.Sorted(maps.Keys(cfg.Roles))
+	names := sortedKeys(cfg.Roles)
 	if asJSON {
 		roles := make([]roleInfo, 0, len(names))
 		for _, name := range names {
@@ -245,6 +245,22 @@ type worktreeStatus struct {
 	Targets  []string `json:"targets,omitempty"`
 }
 
+func (state loadState) status(path string) worktreeStatus {
+	managed := state.managedTargets()
+	targets := sortedKeys(managed)
+	primaryTarget := state.Target
+	if _, ok := managed[primaryTarget]; !ok && len(targets) > 0 {
+		primaryTarget = targets[0]
+	}
+	return worktreeStatus{
+		Worktree: path,
+		Roles:    jsonStringArray(state.Roles),
+		Skills:   jsonStringArray(managed.skillNames()),
+		Target:   primaryTarget,
+		Targets:  targets,
+	}
+}
+
 func status(cwd string, all, asJSON bool, stdout io.Writer) error {
 	var paths []string
 	if all {
@@ -267,19 +283,7 @@ func status(cwd string, all, asJSON bool, stdout io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		managed := state.managedTargets()
-		targets := slices.Sorted(maps.Keys(managed))
-		primaryTarget := state.Target
-		if _, ok := managed[primaryTarget]; !ok && len(targets) > 0 {
-			primaryTarget = targets[0]
-		}
-		rows = append(rows, worktreeStatus{
-			Worktree: path,
-			Roles:    jsonStringArray(state.Roles),
-			Skills:   jsonStringArray(sortedSkillNames(managed)),
-			Target:   primaryTarget,
-			Targets:  targets,
-		})
+		rows = append(rows, state.status(path))
 	}
 	if asJSON {
 		return json.NewEncoder(stdout).Encode(rows)
@@ -297,14 +301,18 @@ func status(cwd string, all, asJSON bool, stdout io.Writer) error {
 	return table.Flush()
 }
 
-func sortedSkillNames(managed map[string]map[string]string) []string {
+func sortedKeys[V any](values map[string]V) []string {
+	return slices.Sorted(maps.Keys(values))
+}
+
+func (managed targetSkills) skillNames() []string {
 	unique := make(map[string]struct{})
 	for _, items := range managed {
 		for name := range items {
 			unique[name] = struct{}{}
 		}
 	}
-	return slices.Sorted(maps.Keys(unique))
+	return sortedKeys(unique)
 }
 
 func jsonStringArray(values []string) []string {
