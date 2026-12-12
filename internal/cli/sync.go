@@ -120,51 +120,55 @@ func readSyncState(root *os.Root) (syncState, error) {
 }
 
 func syncLibrary(items map[string]string, target string, exists, preview bool, stdout io.Writer) error {
-	if !preview && !exists {
+	// Use a portable digest so the manifest survives checkout on another OS.
+	planner := itemPlanner{rootPath: target, scope: digestContents}
+	if !exists {
+		if preview {
+			return planner.sync(syncState{}, items, stdout)
+		}
 		if err := os.MkdirAll(target, 0o755); err != nil {
 			return err
 		}
-		exists = true
-	}
-	// Use a portable digest so the manifest survives checkout on another OS.
-	planner := itemPlanner{rootPath: target, scope: digestContents}
-	var previous syncState
-	if exists {
-		root, err := os.OpenRoot(target)
-		if err != nil {
-			return err
-		}
-		defer root.Close()
-		planner.root = root
-		if !preview {
-			if err := checkInitialSync(root, items); err != nil {
-				return err
-			}
-		}
-		unlock, err := lockState(root, preview)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		previous, err = readSyncState(root)
-		if err != nil {
-			return err
-		}
-		if !preview {
-			planner.tx, err = newTransaction(root)
-			if err != nil {
-				return err
-			}
-			defer planner.tx.discardStaging()
-		}
 	}
 
-	installed, actions, err := planner.prepareSync(previous.Skills, items)
+	root, err := os.OpenRoot(target)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if !preview {
+		if err := checkInitialSync(root, items); err != nil {
+			return err
+		}
+	}
+	unlock, err := lockState(root, preview)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	previous, err := readSyncState(root)
+	if err != nil {
+		return err
+	}
+
+	planner.root = root
+	if !preview {
+		planner.tx, err = newTransaction(root)
+		if err != nil {
+			return err
+		}
+		defer planner.tx.discardStaging()
+	}
+	return planner.sync(previous, items, stdout)
+}
+
+func (p itemPlanner) sync(previous syncState, items map[string]string, stdout io.Writer) error {
+	installed, actions, err := p.prepareSync(previous.Skills, items)
 	if err != nil {
 		return err
 	}
 	summary := "Would sync"
-	if tx := planner.tx; tx != nil {
+	if tx := p.tx; tx != nil {
 		if err := tx.stageState(syncFilename, syncState{Version: 1, Skills: installed}, previous.file); err != nil {
 			return err
 		}
@@ -176,7 +180,7 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 	for _, action := range actions {
 		fmt.Fprintf(stdout, "%s %s\n", action.verb, action.path)
 	}
-	_, err = fmt.Fprintf(stdout, "%s %d managed items in %s\n", summary, len(installed), target)
+	_, err = fmt.Fprintf(stdout, "%s %d managed items in %s\n", summary, len(installed), p.rootPath)
 	return err
 }
 

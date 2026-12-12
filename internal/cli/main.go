@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -207,14 +208,8 @@ func listRoles(cwd string, verbose, asJSON bool, stdout io.Writer) error {
 		fmt.Fprintln(table, "ROLE\tSKILLS\tINSTRUCTIONS")
 		for _, name := range names {
 			r := cfg.Roles[name]
-			skills := strings.Join(r.Skills, ", ")
-			if skills == "" {
-				skills = "(none)"
-			}
-			instructions := r.Instructions
-			if instructions == "" {
-				instructions = "-"
-			}
+			skills := cmp.Or(strings.Join(r.Skills, ", "), "(none)")
+			instructions := cmp.Or(r.Instructions, "-")
 			fmt.Fprintf(table, "%s\t%s\t%s\n", statusCell(name), statusCell(skills), statusCell(instructions))
 		}
 		return table.Flush()
@@ -261,22 +256,22 @@ func (state loadState) status(path string) worktreeStatus {
 	}
 }
 
-func status(cwd string, all, asJSON bool, stdout io.Writer) error {
-	var paths []string
+func statusPaths(cwd string, all bool) ([]string, error) {
 	if all {
-		worktrees, err := gitWorktrees(cwd)
-		if err != nil {
-			return err
-		}
-		paths = worktrees
-	} else {
-		root, err := projectRoot(cwd)
-		if err != nil {
-			return err
-		}
-		paths = []string{root}
+		return gitWorktrees(cwd)
 	}
+	root, err := projectRoot(cwd)
+	if err != nil {
+		return nil, err
+	}
+	return []string{root}, nil
+}
 
+func status(cwd string, all, asJSON bool, stdout io.Writer) error {
+	paths, err := statusPaths(cwd, all)
+	if err != nil {
+		return err
+	}
 	rows := make([]worktreeStatus, 0, len(paths))
 	for _, path := range paths {
 		state, err := readAppliedState(path)
@@ -292,10 +287,7 @@ func status(cwd string, all, asJSON bool, stdout io.Writer) error {
 	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(table, "WORKTREE\tROLES\tSKILLS")
 	for _, row := range rows {
-		roles := strings.Join(row.Roles, " ")
-		if roles == "" {
-			roles = "(none)"
-		}
+		roles := cmp.Or(strings.Join(row.Roles, " "), "(none)")
 		fmt.Fprintf(table, "%s\t%s\t%d\n", statusCell(row.Worktree), statusCell(roles), len(row.Skills))
 	}
 	return table.Flush()
