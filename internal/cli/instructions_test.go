@@ -228,11 +228,7 @@ func TestLoadPreservesOverridePermissionsWhenSwitchingRoles(t *testing.T) {
 func TestInstructionMergeReusesSharedFilesWithinOneLoad(t *testing.T) {
 	path := t.TempDir()
 	writeTestFile(t, path, "rules/shared.md", "Original instructions.\n")
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
+	root := openTestRoot(t, path)
 	merge := instructionMerge{root: root, files: make(map[string]string)}
 	common, err := merge.source("rules", true)
 	if err != nil {

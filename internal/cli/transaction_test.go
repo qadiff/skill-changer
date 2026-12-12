@@ -14,11 +14,7 @@ func openTestTransaction(t *testing.T, path string) *transaction {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = root.Close() })
+	root := openTestRoot(t, path)
 	if err := root.MkdirAll(stateDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +101,32 @@ func TestCommitKeepsSkillEditsAfterPlanning(t *testing.T) {
 	}
 }
 
+func TestRecoveryValidatesEntireJournalBeforeRollback(t *testing.T) {
+	for _, tc := range []struct{ name, path, stage string }{
+		{"reserved destination", lockFilename, ""},
+		{"outside staging", "skill.md", "new-1"},
+		{"backup as stage", "skill.md", pendingDirectory + "/old-0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := testTransaction(t)
+			// Rollback runs in reverse. The last entry must stay installed
+			// even when only the first journal entry is invalid.
+			tx.changes[0] = change{Path: tc.path, Stage: tc.stage}
+			if err := tx.publishJournal(); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.apply(1); err != nil {
+				t.Fatal(err)
+			}
+			before := treeSnapshot(t, tx.root.Name())
+			if err := recoverTransaction(tx.root); err == nil || !strings.Contains(err.Error(), "invalid path") {
+				t.Fatalf("recovery returned %v, want invalid path", err)
+			}
+			requireTreeUnchanged(t, tx.root.Name(), before)
+		})
+	}
+}
+
 func TestRecoveryPreservesLaterEdits(t *testing.T) {
 	for _, tc := range []struct{ name, path, installed string }{
 		{"updated file", ".skill/owned.md", "replacement"},
@@ -134,10 +156,7 @@ func TestRecoveryPreservesLaterEdits(t *testing.T) {
 func TestRecoveryPreservesFileRecreatedAfterRemoval(t *testing.T) {
 	tx := testTransaction(t)
 	root := tx.root.Name()
-	installTestChanges(t, tx, 0)
-	if err := tx.root.Rename(tx.changes[0].Path, tx.backupPath(0)); err != nil {
-		t.Fatal(err)
-	}
+	interruptAfterBackup(t, tx)
 	writeTestFile(t, root, ".skill/owned.md", "independent file")
 	if err := recoverTransaction(tx.root); !errors.Is(err, errDestinationChanged) {
 		t.Fatalf("recovery of recreated file returned %v", err)
@@ -157,19 +176,32 @@ func TestRecoveryDoesNotDiscardUnverifiableInstall(t *testing.T) {
 		t.Fatalf("unexpected recovery result: %v", err)
 	}
 	requireTreeUnchanged(t, root, before)
+
+	if err := tx.root.Rename(tx.changes[0].Path, "personal.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverTransaction(tx.root); err != nil {
+		t.Fatal(err)
+	}
+	requireContents(t, root, "personal.md", "later changes")
+	requireContents(t, root, ".skill/owned.md", "previous")
+	absent(t, root, pendingDirectory)
 }
 
 func TestRecoveryResumesInterruptedFileLinks(t *testing.T) {
-	for _, name := range []string{"install", "restore"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		restore bool
+	}{
+		{"install", false},
+		{"restore", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			tx := testTransaction(t)
 			item := tx.changes[0]
-			installTestChanges(t, tx, 0)
-			if err := tx.root.Rename(item.Path, tx.backupPath(0)); err != nil {
-				t.Fatal(err)
-			}
+			interruptAfterBackup(t, tx)
 			source := item.Stage
-			if name == "restore" {
+			if tc.restore {
 				source = tx.backupPath(0)
 			}
 			if err := tx.root.Link(source, item.Path); err != nil {
@@ -261,10 +293,7 @@ func TestRecoveryRejectsSymlinkInDestinationPath(t *testing.T) {
 			if tc.installed {
 				installTestChanges(t, tx, 1)
 			} else {
-				installTestChanges(t, tx, 0)
-				if err := tx.root.Rename(tx.changes[0].Path, tx.backupPath(0)); err != nil {
-					t.Fatal(err)
-				}
+				interruptAfterBackup(t, tx)
 			}
 			if err := tx.root.Rename(".skill", "moved-skills"); err != nil {
 				t.Fatal(err)
@@ -289,6 +318,14 @@ func TestRecoveryRejectsSymlinkInDestinationPath(t *testing.T) {
 			requireRollback(t, root, before)
 			requireContents(t, root, "personal/owned.md", "Independent file")
 		})
+	}
+}
+
+func interruptAfterBackup(t *testing.T, tx *transaction) {
+	t.Helper()
+	installTestChanges(t, tx, 0)
+	if err := tx.root.Rename(tx.changes[0].Path, tx.backupPath(0)); err != nil {
+		t.Fatal(err)
 	}
 }
 

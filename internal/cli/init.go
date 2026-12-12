@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"crypto/rand"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -109,14 +108,7 @@ func writeInitFiles(root *os.Root, content []byte, previous *fileVersion, gitign
 	if err := tx.stageInitFile(configFilename, content, previous); err != nil {
 		return err
 	}
-	if err := tx.applyChanges(); err != nil {
-		if restoreErr := tx.rollback(); restoreErr != nil {
-			tx.keepStaging = true // Leave the backups available for manual recovery.
-			return errors.Join(err, fmt.Errorf("backups retained in %q: %w", tx.dir, restoreErr))
-		}
-		return err
-	}
-	return nil
+	return tx.commitWithoutJournal()
 }
 
 func (tx *transaction) stageInitFile(path string, data []byte, previous *fileVersion) error {

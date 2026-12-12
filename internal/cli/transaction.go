@@ -61,11 +61,16 @@ func (tx *transaction) stagePath() string {
 	return filepath.Join(tx.dir, fmt.Sprintf("new-%d", tx.staged))
 }
 
-func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, previous *fileVersion) error {
+func fileChange(path string, previous *fileVersion) change {
 	item := change{Path: path, HadOld: previous != nil, Scope: digestWithPermissions}
 	if previous != nil {
 		item.oldDigest = previous.digest
 	}
+	return item
+}
+
+func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, previous *fileVersion) error {
+	item := fileChange(path, previous)
 	item.Stage = tx.stagePath()
 	if err := tx.root.WriteFile(item.Stage, data, mode); err != nil {
 		return err
@@ -95,7 +100,7 @@ func (tx *transaction) stageFileWithExistingMode(path string, data []byte, mode 
 }
 
 func (tx *transaction) stageRemoval(path string, previous *fileVersion) {
-	tx.changes = append(tx.changes, change{Path: path, HadOld: true, Scope: digestWithPermissions, oldDigest: previous.digest})
+	tx.changes = append(tx.changes, fileChange(path, previous))
 }
 
 func (tx *transaction) discardStaging() {
@@ -119,6 +124,19 @@ func (tx *transaction) commit() error {
 		return errors.Join(err, recoverTransaction(tx.root))
 	}
 	return nil
+}
+
+// A private staging directory has no journal for a later command to recover.
+func (tx *transaction) commitWithoutJournal() error {
+	err := tx.applyChanges()
+	if err == nil {
+		return nil
+	}
+	if restoreErr := tx.rollback(); restoreErr != nil {
+		tx.keepStaging = true // Leave the backups available for manual recovery.
+		return errors.Join(err, fmt.Errorf("backups retained in %q: %w", tx.dir, restoreErr))
+	}
+	return err
 }
 
 func (tx *transaction) applyChanges() error {
@@ -180,6 +198,15 @@ func (tx *transaction) backupPath(index int) string {
 	return filepath.Join(tx.dir, fmt.Sprintf("old-%d", index))
 }
 
+func (item change) validJournalPaths() bool {
+	if item.Stage != "" && (filepath.Dir(item.Stage) != filepath.FromSlash(pendingDirectory) ||
+		!strings.HasPrefix(filepath.Base(item.Stage), "new-")) {
+		return false
+	}
+	path := filepath.ToSlash(item.Path)
+	return validOutputPath(path) || path == stateFilename || path == syncFilename || path == overrideAgents
+}
+
 func recoverTransaction(root *os.Root) error {
 	if err := root.RemoveAll(finishedDirectory); err != nil {
 		return err
@@ -193,10 +220,7 @@ func recoverTransaction(root *os.Root) error {
 		return root.RemoveAll(pendingDirectory)
 	}
 	for _, item := range changes {
-		validStage := item.Stage == "" || (filepath.Dir(item.Stage) == filepath.FromSlash(pendingDirectory) &&
-			strings.HasPrefix(filepath.Base(item.Stage), "new-"))
-		path := filepath.ToSlash(item.Path)
-		if !validStage || (!validOutputPath(path) && path != stateFilename && path != syncFilename && path != overrideAgents) {
+		if !item.validJournalPaths() {
 			return errors.New("invalid path in transaction journal")
 		}
 	}
@@ -253,7 +277,7 @@ func (item change) undoInstall(root *os.Root, current os.FileInfo) error {
 	if staged != nil {
 		if !os.SameFile(staged, current) {
 			// Never installed, or already returned to staging during rollback.
-			return item.verify(root, item.Stage, item.NewLink, item.NewDigest)
+			return item.verifyStaged(root)
 		}
 		// Installation was interrupted between linking and unlinking.
 		if err := root.Remove(item.Stage); err != nil {
@@ -270,7 +294,7 @@ func (item change) undoInstall(root *os.Root, current os.FileInfo) error {
 	if err := root.Rename(item.Path, item.Stage); err != nil {
 		return err
 	}
-	if err := item.verify(root, item.Stage, item.NewLink, item.NewDigest); err != nil {
+	if err := item.verifyStaged(root); err != nil {
 		return errors.Join(fmt.Errorf("%w, move the edited item aside before retrying", err),
 			installIntoEmptyPath(root, item.Stage, item.Path))
 	}
@@ -303,6 +327,10 @@ func installIntoEmptyPath(root *os.Root, source, destination string) error {
 		}
 	}
 	return root.Rename(source, destination)
+}
+
+func (item change) verifyStaged(root *os.Root) error {
+	return item.verify(root, item.Stage, item.NewLink, item.NewDigest)
 }
 
 func (item change) verify(root *os.Root, path, link, expected string) error {

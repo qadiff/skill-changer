@@ -47,11 +47,7 @@ func TestInitCreatesConfigForAgentsAndModes(t *testing.T) {
 			root := t.TempDir()
 			out := command(t, root, tc.args...)
 			assertIncludes(t, out, "Created skill-changer.toml")
-			project, err := os.OpenRoot(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer project.Close()
+			project := openTestRoot(t, root)
 			cfg, err := decodeConfig(project)
 			if err != nil {
 				t.Fatal(err)
@@ -177,22 +173,21 @@ func TestInitRejectsInvalidGitignoreBeforeWritingConfig(t *testing.T) {
 
 func TestInitPreservesFilesWhenDestinationIsReadOnly(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		readOnly string
-		config   bool
-		ignore   bool
+		name      string
+		readOnly  string
+		bothExist bool
 	}{
-		{"new config with read-only gitignore", gitignoreFilename, false, true},
-		{"existing config with read-only gitignore", gitignoreFilename, true, true},
-		{"read-only config with new gitignore", configFilename, true, false},
-		{"read-only config with existing gitignore", configFilename, true, true},
+		{"new config with read-only gitignore", gitignoreFilename, false},
+		{"existing config with read-only gitignore", gitignoreFilename, true},
+		{"read-only config with new gitignore", configFilename, false},
+		{"read-only config with existing gitignore", configFilename, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			if tc.config {
+			if tc.bothExist || tc.readOnly == configFilename {
 				writeTestFile(t, root, configFilename, testConfig)
 			}
-			if tc.ignore {
+			if tc.bothExist || tc.readOnly == gitignoreFilename {
 				writeTestFile(t, root, gitignoreFilename, "/keep/\n")
 			}
 			path := filepath.Join(root, tc.readOnly)
@@ -210,17 +205,16 @@ func TestInitPreservesFilesWhenDestinationIsReadOnly(t *testing.T) {
 }
 
 func TestInitRestoresGitignoreWhenConfigInstallFails(t *testing.T) {
-	for _, name := range []string{"new gitignore", "existing gitignore"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct{ name, original string }{
+		{"new gitignore", ""},
+		{"existing gitignore", "/keep/\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if name == "existing gitignore" {
-				writeTestFile(t, dir, gitignoreFilename, "/keep/\n")
+			if tc.original != "" {
+				writeTestFile(t, dir, gitignoreFilename, tc.original)
 			}
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer root.Close()
+			root := openTestRoot(t, dir)
 			gitignore, err := prepareGitignoreUpdate(root, []string{"/.agents/skills/"})
 			if err != nil {
 				t.Fatal(err)
