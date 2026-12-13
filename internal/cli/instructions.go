@@ -33,12 +33,11 @@ type instructionOverride struct {
 	info     *fileVersion
 	owned    bool
 	sections map[string]instructionSection
-	claude   *claudeImportState
 }
 
 func prepareInstructions(tx *transaction, cfg config, previous instructionState, roles, skillTargets []string) (preparedInstructions, error) {
 	firstChange := len(tx.changes)
-	override, err := readInstructionOverride(tx.root, previous)
+	override, err := readInstructionOverride(tx.root, previous.Sections)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
@@ -48,6 +47,9 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 		reserved = append(reserved, claudeFilename)
 	}
 	merge := instructionMerge{root: tx.root, reserved: reserved}
+	if len(previous.Sections) == 0 && len(override.sections) != 0 {
+		merge.notes = append(merge.notes, "Recovered instructions from "+overrideAgents+" without a saved baseline. Review them against the source.")
+	}
 	next, common, err := merge.common(cfg.AgentsBase, previous)
 	if err != nil {
 		return preparedInstructions{}, err
@@ -70,7 +72,7 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 		return preparedInstructions{}, err
 	}
 	claudeActive := cfg.Claude && generated != ""
-	next.Claude, err = prepareClaudeImport(tx, claudeActive, override.claude, skillTargets)
+	next.Claude, err = prepareClaudeImport(tx, claudeActive, previous.Claude, skillTargets)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
@@ -83,14 +85,20 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 }
 
 func prepareUnloadInstructions(tx *transaction, previous instructionState) (instructionState, error) {
-	override, err := readInstructionOverride(tx.root, previous)
+	override, err := readInstructionOverride(tx.root, previous.Sections)
 	if err != nil {
 		return instructionState{}, err
+	}
+	if override.owned && len(previous.Sections) == 0 && previous.Claude == nil {
+		previous.Claude, err = inheritedClaudeImport(tx.root)
+		if err != nil {
+			return instructionState{}, err
+		}
 	}
 	if err := override.stage(tx, ""); err != nil {
 		return instructionState{}, err
 	}
-	if _, err := prepareClaudeImport(tx, false, override.claude, nil); err != nil {
+	if _, err := prepareClaudeImport(tx, false, previous.Claude, nil); err != nil {
 		return instructionState{}, err
 	}
 
@@ -127,7 +135,7 @@ func (o instructionOverride) stage(tx *transaction, generated string) error {
 	return nil
 }
 
-func readInstructionOverride(root *os.Root, previous instructionState) (instructionOverride, error) {
+func readInstructionOverride(root *os.Root, previous map[string]instructionSection) (instructionOverride, error) {
 	text, info, err := worktreeMarkdown(root, overrideAgents)
 	if err != nil {
 		return instructionOverride{}, err
@@ -136,9 +144,9 @@ func readInstructionOverride(root *os.Root, previous instructionState) (instruct
 		text:     text,
 		info:     info,
 		owned:    strings.HasPrefix(text, generatedHeader+"\n"),
-		sections: previous.Sections,
-		claude:   previous.Claude,
+		sections: previous,
 	}
+	// Even without state, the generated file may contain local edits.
 	if !override.owned {
 		return override, nil
 	}
@@ -146,20 +154,11 @@ func readInstructionOverride(root *os.Root, previous instructionState) (instruct
 	if err != nil {
 		return instructionOverride{}, fmt.Errorf("%s: %w", overrideAgents, err)
 	}
-	// With no saved baseline, both load and unload must retain inherited
-	// sections. They may contain edits that exist only in this worktree.
-	inherited := len(previous.Sections) == 0
-	if inherited && override.claude == nil {
-		override.claude, err = inheritedClaudeImport(root)
-		if err != nil {
-			return instructionOverride{}, err
-		}
-	}
 	override.sections = make(map[string]instructionSection, len(sections))
-	maps.Copy(override.sections, previous.Sections)
+	maps.Copy(override.sections, previous)
 	for name, applied := range sections {
-		section, known := previous.Sections[name]
-		if !known && !inherited {
+		section, known := previous[name]
+		if !known && len(previous) != 0 {
 			return instructionOverride{}, fmt.Errorf("%s: unexpected instruction section %q", overrideAgents, name)
 		}
 		section.Applied = applied

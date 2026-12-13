@@ -113,10 +113,9 @@ func (m *instructionMerge) sections(common string, roles map[string]role, order 
 			if err != nil {
 				return nil, err
 			}
-		case exists && old.Applied != desired:
-			// Without a baseline we cannot tell edits from upstream changes.
+		case exists:
+			// With no recorded baseline, keep the recovered section intact.
 			applied = old.Applied
-			m.notes = append(m.notes, fmt.Sprintf("Kept recovered %s from %s because no baseline was available. Review against the source.", label, overrideAgents))
 		}
 		sections[name] = instructionSection{Baseline: &desired, Applied: applied}
 	}

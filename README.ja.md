@@ -53,7 +53,7 @@ skill-changer status
 
 `skill-changer status` は最後に適用した role を表示します。`skill-changer status --verify` でコピーしたスキル、シンボリックリンク、生成した指示、Claude 用の参照を実ファイルと照合できます。全 worktree をまとめて確認するには `skill-changer status --all --verify --json` を使います。結果は各 worktree の `verification.ok` と `verification.issues` に入ります。指示の手編集に関する注意も含め、差異があれば終了コードは 1 です。
 
-既定のリンク方式でスキルを編集するとライブラリにも反映されます。`AGENTS.override.md` は生成ファイルで、セクションの編集はその worktree に保存されます。管理状態がない場合は復元した内容を保持し、元の指示の更新と手編集を区別できないときに警告します。`CLAUDE.md` では目印の付いた参照ブロックだけを管理します。手書きの `CLAUDE.md` を Git で管理したい場合、`init --agent claude` や `both` では `--gitignore` を省き、表示された除外候補を確認してください。
+既定のリンク方式でスキルを編集するとライブラリにも反映されます。`AGENTS.override.md` は生成ファイルで、セクションの編集はその worktree に保存されます。管理状態がない場合、`load` は生成ファイルのセクションを復元し、元の指示との照合を促すメッセージを表示します。`CLAUDE.md` では目印の付いた参照ブロックだけを管理します。手書きの `CLAUDE.md` を Git で管理したい場合、`init --agent claude` や `both` では `--gitignore` を省き、表示された除外候補を確認してください。
 
 `sync` はコピー元の各階層で `.git` と `.skill-changer` を除外します。同期先のスキル内にこれらがある場合は、削除を防ぐため処理を停止します。NUL を含まない UTF-8 テキストの LF と CRLF は同じ改行として比較します。改行だけの違いなら同期先を維持し、更新が必要な場合はコピー元の内容をそのまま配置します。
 

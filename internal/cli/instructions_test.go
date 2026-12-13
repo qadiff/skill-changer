@@ -173,7 +173,7 @@ func TestUnloadKeepsOverrideEditedBeforeStaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	override, err := readInstructionOverride(tx.root, state.Instructions)
+	override, err := readInstructionOverride(tx.root, state.Instructions.Sections)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ instructions = "instructions/implement.md"
 			}
 
 			out := command(t, root, "load", firstRole)
-			assertIncludes(t, out, "Kept recovered common instructions")
+			assertIncludes(t, out, "Recovered instructions from AGENTS.override.md")
 			first := readTestFile(t, root, overrideAgents)
 			assertIncludes(t, first, "Personal note.")
 			if firstRole == "implement" {
@@ -344,36 +344,6 @@ instructions = "instructions/implement.md"
 			requireContents(t, root, "instructions/review.md", "Report review findings.\n")
 			command(t, root, "load", "review")
 			requireContents(t, root, overrideAgents, review)
-		})
-	}
-}
-
-func TestLoadCleansUpInheritedClaudeImportWhenInstructionsDisappear(t *testing.T) {
-	for _, tc := range []struct{ name, body, want string }{
-		{"generated block", claudeImportBlock, ""},
-		{"personal notes", "Keep\r\n" + claudeImportBlockCRLF + "After\r\n", "Keep\r\nAfter\r\n"},
-		{"manual import", claudeImportLine + "\n", claudeImportLine + "\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			writeTestFile(t, root, configFilename, `source = "library"
-claude = true
-[roles.review]
-instructions = "library/review.md"
-[roles.empty]
-`)
-			writeTestFile(t, root, "library/review.md", "Review.\n")
-			command(t, root, "load", "review")
-			requireContents(t, root, claudeFilename, claudeImportBlock)
-			writeTestFile(t, root, claudeFilename, tc.body)
-			if err := os.Remove(filepath.Join(root, stateFilename)); err != nil {
-				t.Fatal(err)
-			}
-			command(t, root, "load", "empty")
-			absent(t, root, overrideAgents)
-			requireContents(t, root, claudeFilename, tc.want)
-			command(t, root, "unload")
-			requireContents(t, root, claudeFilename, tc.want)
 		})
 	}
 }

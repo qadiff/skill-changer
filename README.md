@@ -53,7 +53,7 @@ Use `skill-changer sync` to copy and update a shared library. Run `skill-changer
 
 `skill-changer status` reports the last applied roles. Use `skill-changer status --verify` to check copies, symbolic links, generated instructions and managed Claude imports on disk. To check every worktree in a script, run `skill-changer status --all --verify --json`. Each result includes `verification.ok` and `verification.issues`. The command exits with code 1 if it finds any differences, including advisory notices for local instruction edits.
 
-By default, editing a linked skill changes the library. `AGENTS.override.md` is a generated file. Edits to its sections stay in the worktree. If the saved state is missing, the CLI keeps recovered sections and warns when it cannot distinguish a local edit from a source change. In `CLAUDE.md`, it manages only the marked import block. When using `init --agent claude` or `both`, omit `--gitignore` and review the suggested entries if you want to track a handwritten `CLAUDE.md`.
+By default, editing a linked skill changes the library. `AGENTS.override.md` is a generated file. Edits to its sections stay in the worktree. If the saved state is missing, `load` recovers sections from the generated file and prompts you to check them against the source. In `CLAUDE.md`, it manages only the marked import block. When using `init --agent claude` or `both`, omit `--gitignore` and review the suggested entries if you want to track a handwritten `CLAUDE.md`.
 
 `sync` skips nested `.git` and `.skill-changer` entries in the source. It stops if replacing an item would discard local metadata. It treats LF and CRLF as equivalent in UTF-8 text without NUL bytes. Unchanged files keep their line endings and updated files use the source bytes.
 
