@@ -181,7 +181,11 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		}
 		current = plan.oldDigest
 	default:
-		current, err = itemDigest(filepath.Join(p.rootPath, path), p.scope)
+		view := fullTree
+		if p.scope == digestContents {
+			view = syncTargetTree
+		}
+		current, err = view.digest(filepath.Join(p.rootPath, path), p.scope)
 		if err != nil {
 			return "", "", err
 		}
@@ -214,23 +218,24 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 	if source == "" {
 		return "", nil
 	}
-	if p.tx == nil {
-		return itemDigest(source, p.scope)
-	}
 	if p.link {
 		return p.prepareLink(item, source, current)
 	}
 	// For sync, copying does not affect the digest. Selected worktree skills
 	// include permissions, which may change when the staging files are created.
-	if p.scope == digestContents && item.HadOld {
-		digest, err := itemDigest(source, p.scope)
-		if err != nil || digest == current {
-			return digest, err
+	view := fullTree
+	if p.scope == digestContents {
+		view = syncSourceTree
+		if p.tx == nil || item.HadOld {
+			digest, err := view.digest(source, p.scope)
+			if err != nil || p.tx == nil || digest == current {
+				return digest, err
+			}
 		}
 	}
 	item.Stage = p.tx.stagePath()
 	staged := filepath.Join(p.rootPath, item.Stage)
-	if err := copyItem(source, staged); err != nil {
+	if err := view.copy(source, staged); err != nil {
 		return "", err
 	}
 	digest, err := itemDigest(staged, p.scope)
@@ -239,7 +244,7 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 }
 
 func (p itemPlanner) prepareLink(item *change, source, current string) (string, error) {
-	if err := walkItem(source, nil); err != nil {
+	if err := fullTree.walk(source, nil); err != nil {
 		return "", err
 	}
 	if digest := linkStatePrefix + source; digest == current {

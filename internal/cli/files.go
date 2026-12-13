@@ -72,8 +72,16 @@ func lineEndingForAppend(text string) string {
 	return "\n"
 }
 
-func copyItem(source, destination string) error {
-	return walkItem(source, func(path, relative string, info fs.FileInfo) error {
+type treeView uint8
+
+const (
+	fullTree treeView = iota
+	syncSourceTree
+	syncTargetTree
+)
+
+func (view treeView) copy(source, destination string) error {
+	return view.walk(source, func(path, relative string, info fs.FileInfo) error {
 		target := filepath.Join(destination, relative)
 		if info.IsDir() {
 			return os.Mkdir(target, info.Mode().Perm()|0o700)
@@ -111,8 +119,12 @@ func writeFileHeader(hash io.Writer, name string, permissions fs.FileMode, size 
 }
 
 func itemDigest(path string, scope digestScope) (string, error) {
+	return fullTree.digest(path, scope)
+}
+
+func (view treeView) digest(path string, scope digestScope) (string, error) {
 	hash := sha256.New()
-	err := walkItem(path, func(name, relative string, info fs.FileInfo) error {
+	err := view.walk(path, func(name, relative string, info fs.FileInfo) error {
 		relative = filepath.ToSlash(relative)
 		var permissions fs.FileMode
 		if scope == digestWithPermissions {
@@ -134,10 +146,22 @@ func itemDigest(path string, scope digestScope) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), err
 }
 
-func walkItem(base string, visit func(path, relative string, info fs.FileInfo) error) error {
+func (view treeView) walk(base string, visit func(path, relative string, info fs.FileInfo) error) error {
 	return filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if path != base && isMetadataName(entry.Name()) {
+			switch view {
+			case syncSourceTree:
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			case syncTargetTree:
+				// Replacing the whole item would also discard local metadata.
+				return fmt.Errorf("managed skill contains local metadata: %q", path)
+			}
 		}
 		info, err := entry.Info()
 		if err != nil {

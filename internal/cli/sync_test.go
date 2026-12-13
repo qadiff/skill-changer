@@ -294,3 +294,27 @@ func TestSyncReconcilesAfterDestinationPermissionsChange(t *testing.T) {
 	absent(t, target, "remove.md")
 	requireContents(t, target, "personal.md", "Keep local data\n")
 }
+
+func TestSyncExcludesMetadataAtEveryDepth(t *testing.T) {
+	root := t.TempDir()
+	args := syncArgs("source", "target")
+	for _, name := range []string{".git/config", ".skill-changer/state.json", "review/.Git", "review/nested/.git/config", "review/nested/.SKILL-CHANGER/state.json"} {
+		writeTestFile(t, root, "source/"+name, "Private\n")
+	}
+	writeTestFile(t, root, "source/review/nested/.gitignore", "Keep\n")
+	writeTestFile(t, root, "source/review/SKILL.md", "Original\n")
+	preview := append(args, "--dry-run")
+	assertIncludes(t, command(t, root, preview...), "Add review\nWould sync 1 managed items")
+	command(t, root, args...)
+	for _, name := range []string{".git", "review/.Git", "review/nested/.git", "review/nested/.SKILL-CHANGER"} {
+		absent(t, root, "target/"+name)
+	}
+	requireContents(t, root, "target/review/nested/.gitignore", "Keep\n")
+	writeTestFile(t, root, "source/review/nested/.git/config", "Changed\n")
+	requireSyncSummaryOnly(t, command(t, root, preview...), "Would sync 1 managed items")
+	requireSyncSummaryOnly(t, command(t, root, args...), "Synced 1 managed items")
+
+	writeTestFile(t, root, "target/review/.git/config", "Local repository\n")
+	writeTestFile(t, root, "source/review/SKILL.md", "Updated\n")
+	requireSyncUnchangedAfterError(t, root, "local metadata", args...)
+}
