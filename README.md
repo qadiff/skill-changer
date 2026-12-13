@@ -49,6 +49,14 @@ skill-changer status
 
 Use `skill-changer sync` to copy and update a shared library. Run `skill-changer --help` for all commands, or give your coding agent the CLI's skill. [Agent skill](skills/skill-changer/SKILL.md)
 
+## Check a worktree
+
+`skill-changer status` reports the last applied roles. Use `skill-changer status --verify` to check copies, symbolic links, generated instructions and managed Claude imports on disk. To check every worktree in a script, run `skill-changer status --all --verify --json`. Each result includes `verification.ok` and `verification.issues`. The command exits with code 1 if it finds any differences, including advisory notices for local instruction edits.
+
+By default, editing a linked skill changes the library. `AGENTS.override.md` is a generated file. Edits to its sections stay in the worktree. If the saved state is missing, the CLI keeps recovered sections and warns when it cannot distinguish a local edit from a source change. In `CLAUDE.md`, it manages only the marked import block. When using `init --agent claude` or `both`, omit `--gitignore` and review the suggested entries if you want to track a handwritten `CLAUDE.md`.
+
+`sync` skips nested `.git` and `.skill-changer` entries in the source. It stops if replacing an item would discard local metadata. It treats LF and CRLF as equivalent in UTF-8 text without NUL bytes. Unchanged files keep their line endings and updated files use the source bytes.
+
 ## License
 
 Copyright 2026 Qadiff LLC. The CLI, docs, and quickstart use the Apache License 2.0. [LICENSE](LICENSE) · [NOTICE](NOTICE) · [Third-party notices](THIRD_PARTY_NOTICES)
