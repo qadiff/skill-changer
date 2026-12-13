@@ -156,11 +156,12 @@ func TestUnloadLeavesInheritedClaudeSymlinkAlone(t *testing.T) {
 	}
 }
 
-func TestUnloadRejectsMalformedInheritedOverride(t *testing.T) {
+func TestLoadAndUnloadRejectMalformedInheritedOverride(t *testing.T) {
 	root := testProject(t)
 	writeTestFile(t, root, lockFilename, "")
 	writeTestFile(t, root, overrideAgents, generatedHeader+"\n"+commonMarker+"\nLocal note.\n")
 	writeTestFile(t, root, claudeFilename, claudeImportBlock)
+	requireUnchangedAfterError(t, root, "unterminated instruction section", "load", "review")
 	requireUnchangedAfterError(t, root, "unterminated instruction section", "unload")
 }
 
@@ -172,7 +173,7 @@ func TestUnloadKeepsOverrideEditedBeforeStaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	override, err := readInstructionOverride(tx.root, state.Instructions.Sections, true)
+	override, err := readInstructionOverride(tx.root, state.Instructions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +305,75 @@ func TestLoadAndUnloadRejectInvalidOverride(t *testing.T) {
 
 			requireUnchangedAfterError(t, root, tc.message, "load", "implement")
 			requireUnchangedAfterError(t, root, tc.message, "unload")
+		})
+	}
+}
+
+func TestLoadRecoversEditedSectionsWhenStateIsLost(t *testing.T) {
+	for _, firstRole := range []string{"review", "implement"} {
+		t.Run(firstRole, func(t *testing.T) {
+			root := testProjectWithConfig(t, `source = "library"
+[roles.review]
+instructions = "instructions/review.md"
+[roles.implement]
+instructions = "instructions/implement.md"
+`)
+			command(t, root, "load", "review")
+			override := readTestFile(t, root, overrideAgents)
+			edited := strings.Replace(override, "Report review findings.", "Cite evidence.", 1)
+			writeTestFile(t, root, overrideAgents, edited+"\nPersonal note.\n")
+			if err := os.Remove(filepath.Join(root, stateFilename)); err != nil {
+				t.Fatal(err)
+			}
+
+			out := command(t, root, "load", firstRole)
+			assertIncludes(t, out, "Kept recovered common instructions")
+			first := readTestFile(t, root, overrideAgents)
+			assertIncludes(t, first, "Personal note.")
+			if firstRole == "implement" {
+				assertIncludes(t, first, "Implement the change.")
+				assertExcludes(t, first, "Cite evidence.")
+			} else {
+				assertIncludes(t, first, "Cite evidence.")
+			}
+
+			command(t, root, "load", "review")
+			review := readTestFile(t, root, overrideAgents)
+			assertIncludes(t, review, "Personal note.", "Cite evidence.")
+			assertExcludes(t, review, "Report review findings.", "Implement the change.")
+			requireContents(t, root, "instructions/review.md", "Report review findings.\n")
+			command(t, root, "load", "review")
+			requireContents(t, root, overrideAgents, review)
+		})
+	}
+}
+
+func TestLoadCleansUpInheritedClaudeImportWhenInstructionsDisappear(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"generated block", claudeImportBlock, ""},
+		{"personal notes", "Keep\r\n" + claudeImportBlockCRLF + "After\r\n", "Keep\r\nAfter\r\n"},
+		{"manual import", claudeImportLine + "\n", claudeImportLine + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, configFilename, `source = "library"
+claude = true
+[roles.review]
+instructions = "library/review.md"
+[roles.empty]
+`)
+			writeTestFile(t, root, "library/review.md", "Review.\n")
+			command(t, root, "load", "review")
+			requireContents(t, root, claudeFilename, claudeImportBlock)
+			writeTestFile(t, root, claudeFilename, tc.body)
+			if err := os.Remove(filepath.Join(root, stateFilename)); err != nil {
+				t.Fatal(err)
+			}
+			command(t, root, "load", "empty")
+			absent(t, root, overrideAgents)
+			requireContents(t, root, claudeFilename, tc.want)
+			command(t, root, "unload")
+			requireContents(t, root, claudeFilename, tc.want)
 		})
 	}
 }

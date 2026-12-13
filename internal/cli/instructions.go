@@ -33,11 +33,12 @@ type instructionOverride struct {
 	info     *fileVersion
 	owned    bool
 	sections map[string]instructionSection
+	claude   *claudeImportState
 }
 
 func prepareInstructions(tx *transaction, cfg config, previous instructionState, roles, skillTargets []string) (preparedInstructions, error) {
 	firstChange := len(tx.changes)
-	override, err := readInstructionOverride(tx.root, previous.Sections, false)
+	override, err := readInstructionOverride(tx.root, previous)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
@@ -69,7 +70,7 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 		return preparedInstructions{}, err
 	}
 	claudeActive := cfg.Claude && generated != ""
-	next.Claude, err = prepareClaudeImport(tx, claudeActive, previous.Claude, skillTargets)
+	next.Claude, err = prepareClaudeImport(tx, claudeActive, override.claude, skillTargets)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
@@ -82,20 +83,14 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 }
 
 func prepareUnloadInstructions(tx *transaction, previous instructionState) (instructionState, error) {
-	override, err := readInstructionOverride(tx.root, previous.Sections, true)
+	override, err := readInstructionOverride(tx.root, previous)
 	if err != nil {
 		return instructionState{}, err
-	}
-	if override.owned && len(previous.Sections) == 0 && previous.Claude == nil {
-		previous.Claude, err = inheritedClaudeImport(tx.root)
-		if err != nil {
-			return instructionState{}, err
-		}
 	}
 	if err := override.stage(tx, ""); err != nil {
 		return instructionState{}, err
 	}
-	if _, err := prepareClaudeImport(tx, false, previous.Claude, nil); err != nil {
+	if _, err := prepareClaudeImport(tx, false, override.claude, nil); err != nil {
 		return instructionState{}, err
 	}
 
@@ -132,7 +127,7 @@ func (o instructionOverride) stage(tx *transaction, generated string) error {
 	return nil
 }
 
-func readInstructionOverride(root *os.Root, previous map[string]instructionSection, unloading bool) (instructionOverride, error) {
+func readInstructionOverride(root *os.Root, previous instructionState) (instructionOverride, error) {
 	text, info, err := worktreeMarkdown(root, overrideAgents)
 	if err != nil {
 		return instructionOverride{}, err
@@ -141,22 +136,30 @@ func readInstructionOverride(root *os.Root, previous map[string]instructionSecti
 		text:     text,
 		info:     info,
 		owned:    strings.HasPrefix(text, generatedHeader+"\n"),
-		sections: previous,
+		sections: previous.Sections,
+		claude:   previous.Claude,
 	}
-	// A fresh load rebuilds inherited guidance. Unload must save all sections
-	// when there is no baseline to distinguish local edits.
-	if !override.owned || (!unloading && len(previous) == 0) {
+	if !override.owned {
 		return override, nil
 	}
 	sections, err := parseInstructions(text)
 	if err != nil {
 		return instructionOverride{}, fmt.Errorf("%s: %w", overrideAgents, err)
 	}
+	// With no saved baseline, both load and unload must retain inherited
+	// sections. They may contain edits that exist only in this worktree.
+	inherited := len(previous.Sections) == 0
+	if inherited && override.claude == nil {
+		override.claude, err = inheritedClaudeImport(root)
+		if err != nil {
+			return instructionOverride{}, err
+		}
+	}
 	override.sections = make(map[string]instructionSection, len(sections))
-	maps.Copy(override.sections, previous)
+	maps.Copy(override.sections, previous.Sections)
 	for name, applied := range sections {
-		section, known := previous[name]
-		if !known && len(previous) != 0 {
+		section, known := previous.Sections[name]
+		if !known && !inherited {
 			return instructionOverride{}, fmt.Errorf("%s: unexpected instruction section %q", overrideAgents, name)
 		}
 		section.Applied = applied
