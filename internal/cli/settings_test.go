@@ -133,6 +133,93 @@ func TestLoadPreservesSettingsBytesWhenNoMergeIsNeeded(t *testing.T) {
 	}
 }
 
+func TestLoadPreservesTOMLSettingsCommentsWhenMerging(t *testing.T) {
+	const path = ".codex/config.toml"
+	for _, tc := range []struct{ name, defaults, existing, want string }{
+		{
+			name:     "root and table comments with CRLF",
+			defaults: "enabled = true\n[features]\nreview = true\n[analytics]\nenabled = false",
+			existing: "# Project config\r\nmodel  =  'keep' # project model\r\n\r\n# Feature choices\r\n[features] # local options\r\nother = [\r\n  'example', # array comment\r\n] # keep array\r\n",
+			want:     "# Project config\r\nmodel  =  'keep' # project model\r\nanalytics = {enabled = false}\r\nenabled = true\r\n\r\n# Feature choices\r\n[features] # local options\r\nother = [\r\n  'example', # array comment\r\n] # keep array\r\nreview = true\r\n",
+		},
+		{
+			name: "quoted dotted keys and inline tables",
+			defaults: `["a.b".nested]
+another = true
+["a.b".nested."x.y"]
+missing = 'default'
+["a.b".nested.empty]
+allow = true
+`,
+			existing: `"a.b" . nested . "x.y" = { keep = '# string' } # inline table
+"a.b" . nested . empty = {} # empty table
+`,
+			want: `"a.b" . nested . "x.y" = {missing = 'default', keep = '# string' } # inline table
+"a.b" . nested . empty = {allow = true} # empty table
+"a.b".nested.another = true
+`,
+		},
+		{
+			name: "implicit parent and end of file comment",
+			defaults: `[tool]
+mode = 'safe'
+[tool.options]
+timeout = 2
+`,
+			existing: `[tool.options.flags]
+keep = true
+[tool] # declared after its descendant
+local = true # last line`,
+			want: `[tool.options.flags]
+keep = true
+[tool] # declared after its descendant
+local = true # last line
+mode = 'safe'
+[tool.options]
+timeout = 2
+`,
+		},
+		{
+			name: "array of tables",
+			defaults: `[tools.settings]
+enabled = true
+[features]
+new = true
+`,
+			existing: `[features]
+local = "yes"
+[[tools]]
+name = "local"
+[tools.settings]
+enabled = false # keep array item
+`,
+			want: `[features]
+local = "yes"
+new = true
+[[tools]]
+name = "local"
+[tools.settings]
+enabled = false # keep array item
+`,
+		},
+		{
+			name:     "multiline inline table with comments",
+			defaults: "[features]\nnew = true\n",
+			existing: "features = {\n  # local choice\n  keep = 1, # number\n} # feature comment\n",
+			want:     "features = {new = true,\n  # local choice\n  keep = 1, # number\n} # feature comment\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := testSettingsProject(t, path, tc.defaults)
+			writeTestFile(t, root, path, tc.existing)
+			command(t, root, "load", "review")
+			requireContents(t, root, path, tc.want)
+			command(t, root, "load", "review")
+			requireContents(t, root, path, tc.want)
+		})
+	}
+}
+
 func TestLoadPreservesWorktreeWhenExistingSettingsAreInvalid(t *testing.T) {
 	const path = ".codex/config.toml"
 	root := testSettingsProject(t, path, "enabled = true\n")

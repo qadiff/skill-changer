@@ -90,22 +90,20 @@ func stageSettingDefaults(tx *transaction, destination, source string, format se
 		if err != nil {
 			return fmt.Errorf("invalid settings destination %q: %w", destination, err)
 		}
-		if !fillSettings(existing, defaults, "") {
+		missing := fillSettings(existing, defaults, "")
+		if len(missing) == 0 {
 			return nil
 		}
-		data, err = format.encode(existing)
+		if format == settingsTOML {
+			data, err = insertTOMLSettings(current, missing)
+		} else {
+			data, err = marshalJSONFile(existing)
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("merge settings for %q: %w", destination, err)
 		}
 	}
 	return tx.stageFileWithExistingMode(destination, data, 0o600, destinationInfo)
-}
-
-func (format settingsFormat) encode(value map[string]any) ([]byte, error) {
-	if format == settingsTOML {
-		return toml.Marshal(value)
-	}
-	return marshalJSONFile(value)
 }
 
 func (format settingsFormat) decode(data []byte) (map[string]any, error) {
@@ -131,23 +129,25 @@ func (format settingsFormat) decode(data []byte) (map[string]any, error) {
 	return value, nil
 }
 
-func fillSettings(existing, defaults map[string]any, objectKey string) bool {
+func fillSettings(existing, defaults map[string]any, objectKey string) map[string]any {
 	// Each MCP server has its own transport settings. Fill missing server
 	// entries while keeping existing definitions whole.
 	mergeChildren := objectKey != "mcpServers" && objectKey != "mcp_servers"
-	changed := false
+	missing := make(map[string]any)
 	for key, value := range defaults {
 		current, exists := existing[key]
 		if !exists {
 			existing[key] = value
-			changed = true
+			missing[key] = value
 			continue
 		}
 		currentMap, currentOK := current.(map[string]any)
 		defaultMap, defaultOK := value.(map[string]any)
-		if mergeChildren && currentOK && defaultOK && fillSettings(currentMap, defaultMap, key) {
-			changed = true
+		if mergeChildren && currentOK && defaultOK {
+			if children := fillSettings(currentMap, defaultMap, key); len(children) != 0 {
+				missing[key] = children
+			}
 		}
 	}
-	return changed
+	return missing
 }
