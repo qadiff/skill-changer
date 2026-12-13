@@ -119,12 +119,8 @@ func writeFileHeader(hash io.Writer, name string, permissions fs.FileMode, size 
 }
 
 func itemDigest(path string, scope digestScope) (string, error) {
-	return fullTree.digest(path, scope)
-}
-
-func (view treeView) digest(path string, scope digestScope) (string, error) {
 	hash := sha256.New()
-	err := view.walk(path, func(name, relative string, info fs.FileInfo) error {
+	err := fullTree.walk(path, func(name, relative string, info fs.FileInfo) error {
 		relative = filepath.ToSlash(relative)
 		var permissions fs.FileMode
 		if scope == digestWithPermissions {

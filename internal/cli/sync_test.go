@@ -318,3 +318,72 @@ func TestSyncExcludesMetadataAtEveryDepth(t *testing.T) {
 	writeTestFile(t, root, "source/review/SKILL.md", "Updated\n")
 	requireSyncUnchangedAfterError(t, root, "local metadata", args...)
 }
+
+func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
+	for _, tc := range []struct{ name, original, checkout string }{
+		{"LF to CRLF", "手順\nRun tests\n", "手順\r\nRun tests\r\n"},
+		{"CRLF to LF", "手順\r\nRun tests\r\n", "手順\nRun tests\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			args := syncArgs("source", "target")
+			preview := append(args, "--dry-run")
+			const path = "review/SKILL.md"
+			writeTestFile(t, root, "source/"+path, tc.original)
+			writeTestFile(t, root, "source/remove.md", tc.original)
+			command(t, root, args...)
+			requireContents(t, root, "target/"+path, tc.original)
+			for _, name := range []string{path, "remove.md"} {
+				writeTestFile(t, root, "target/"+name, tc.checkout)
+			}
+			before := treeSnapshot(t, root)
+			requireSyncSummaryOnly(t, command(t, root, preview...), "Would sync 2 managed items")
+			requireSyncSummaryOnly(t, command(t, root, args...), "Synced 2 managed items")
+			requireTreeUnchanged(t, root, before)
+
+			writeTestFile(t, root, "source/"+path, "Updated\r\n")
+			if err := os.Remove(filepath.Join(root, "source", "remove.md")); err != nil {
+				t.Fatal(err)
+			}
+			before = treeSnapshot(t, root)
+			const actions = "Remove remove.md\nUpdate review\n"
+			assertIncludes(t, command(t, root, preview...), actions)
+			requireTreeUnchanged(t, root, before)
+			assertIncludes(t, command(t, root, args...), actions)
+			requireContents(t, root, "target/"+path, "Updated\r\n")
+			absent(t, root, "target/remove.md")
+		})
+	}
+}
+
+func TestSyncRecognizesLegacyCRLFManifest(t *testing.T) {
+	root := t.TempDir()
+	args := syncArgs("source", "target")
+	writeTestFile(t, root, "source/skill.md", "New text\n")
+	writeTestFile(t, root, "target/skill.md", "Original\n")
+	// Version 1 used a byte-for-byte digest, including the original CRLF.
+	digest := fileDigest([]byte("Original\r\n"), 0)
+	writeTestFile(t, root, "target/"+syncFilename, `{"version":1,"skills":{"skill.md":"`+digest+`"}}`)
+	assertIncludes(t, command(t, root, args...), "Update skill.md")
+	requireContents(t, root, "target/skill.md", "New text\n")
+}
+
+func TestSyncProtectsBinaryAndNonLineEndingChanges(t *testing.T) {
+	for _, tc := range []struct{ name, original, local string }{
+		{"NUL", "\x00original\n", "\x00original\r\n"},
+		{"invalid UTF-8", "\xfforiginal\n", "\xfforiginal\r\n"},
+		{"lone carriage return", "original\n", "original\r"},
+		{"missing final newline", "original\n", "original"},
+		{"edited text", "original\n", "local\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			args := syncArgs("source", "target")
+			writeTestFile(t, root, "source/item", tc.original)
+			command(t, root, args...)
+			writeTestFile(t, root, "target/item", tc.local)
+			writeTestFile(t, root, "source/item", "Updated\n")
+			requireSyncUnchangedAfterError(t, root, "managed skill has local changes", args...)
+		})
+	}
+}

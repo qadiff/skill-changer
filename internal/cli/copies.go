@@ -180,12 +180,18 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 			return "", "", fmt.Errorf("managed skill has local changes: %q", path)
 		}
 		current = plan.oldDigest
-	default:
-		view := fullTree
-		if p.scope == digestContents {
-			view = syncTargetTree
+	case p.scope == digestContents:
+		sums, err := syncTargetTree.syncDigests(filepath.Join(p.rootPath, path))
+		if err != nil {
+			return "", "", err
 		}
-		current, err = view.digest(filepath.Join(p.rootPath, path), p.scope)
+		current, item.oldDigest = sums.portable, sums.exact
+		// Older manifests recorded the bytes before any checkout conversion.
+		if plan.oldDigest == sums.exact || plan.oldDigest == sums.crlf {
+			plan.oldDigest = current
+		}
+	default:
+		current, err = itemDigest(filepath.Join(p.rootPath, path), p.scope)
 		if err != nil {
 			return "", "", err
 		}
@@ -227,9 +233,9 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 	if p.scope == digestContents {
 		view = syncSourceTree
 		if p.tx == nil || item.HadOld {
-			digest, err := view.digest(source, p.scope)
-			if err != nil || p.tx == nil || digest == current {
-				return digest, err
+			sums, err := view.syncDigests(source)
+			if err != nil || p.tx == nil || sums.portable == current {
+				return sums.portable, err
 			}
 		}
 	}
@@ -237,6 +243,11 @@ func (p itemPlanner) prepareReplacement(item *change, source, current string) (s
 	staged := filepath.Join(p.rootPath, item.Stage)
 	if err := view.copy(source, staged); err != nil {
 		return "", err
+	}
+	if p.scope == digestContents {
+		sums, err := syncTargetTree.syncDigests(staged)
+		item.NewDigest = sums.exact
+		return sums.portable, err
 	}
 	digest, err := itemDigest(staged, p.scope)
 	item.NewDigest = digest
