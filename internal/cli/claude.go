@@ -1,25 +1,46 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 const (
-	claudeFilename        = "CLAUDE.md"
-	claudeImportLine      = "@" + overrideAgents
-	claudeImportPrefix    = markerPrefix + "claude-import:"
-	claudeImportBegin     = claudeImportPrefix + "begin" + markerSuffix
-	claudeImportEnd       = claudeImportPrefix + "end" + markerSuffix
-	claudeImportBlock     = claudeImportBegin + "\n" + claudeImportLine + "\n" + claudeImportEnd + "\n"
-	claudeImportBlockCRLF = claudeImportBegin + "\r\n" + claudeImportLine + "\r\n" + claudeImportEnd + "\r\n"
+	claudeFilename     = "CLAUDE.md"
+	claudeImportLine   = "@" + overrideAgents
+	claudeImportPrefix = markerPrefix + "claude-import:"
+	claudeImportBegin  = claudeImportPrefix + "begin" + markerSuffix
+	claudeImportEnd    = claudeImportPrefix + "end" + markerSuffix
 )
 
 type claudeImportState struct {
+	Line      string `json:"line,omitempty"` // Empty in manifests that used @AGENTS.override.md.
 	Created   bool   `json:"created,omitempty"`
 	Separator string `json:"separator,omitempty"`
+}
+
+func (s *claudeImportState) line() string {
+	return cmp.Or(s.Line, claudeImportLine)
+}
+
+func claudeSourceLine(root, source string) (string, error) {
+	path, err := filepath.Rel(root, source)
+	if err != nil {
+		return "", err
+	}
+	path = filepath.ToSlash(path)
+	if strings.ContainsAny(path, "\r\n\t\\`") || strings.Contains(path, claudeImportPrefix) {
+		return "", fmt.Errorf("unsupported Claude import path %q", path)
+	}
+	return "@" + strings.ReplaceAll(path, " ", `\ `), nil
+}
+
+func importBlock(line, newline string) string {
+	return claudeImportBegin + newline + line + newline + claudeImportEnd + newline
 }
 
 // An inherited import block can be removed without taking ownership of the file.
@@ -35,21 +56,16 @@ func inheritedClaudeImport(root *os.Root) (*claudeImportState, error) {
 	return &claudeImportState{}, nil
 }
 
-func prepareClaudeImport(tx *transaction, active bool, previous *claudeImportState, skillTargets []string) (*claudeImportState, error) {
-	if !active && previous == nil {
+func prepareClaudeImport(tx *transaction, line string, previous *claudeImportState) (*claudeImportState, error) {
+	if line == "" && previous == nil {
 		return nil, nil
-	}
-	for _, target := range skillTargets {
-		if target != "" && pathsOverlap(target, claudeFilename) {
-			return nil, fmt.Errorf("%s overlaps the skill target %q", claudeFilename, target)
-		}
 	}
 	data, info, err := readWorktreeFile(tx.root, claudeFilename)
 	if err != nil {
 		return nil, err
 	}
 	body := string(data)
-	updated, next, err := planClaudeImport(body, active, info != nil, previous)
+	updated, next, err := planClaudeImport(body, line, info != nil, previous)
 	if err != nil {
 		return nil, err
 	}
@@ -63,46 +79,50 @@ func prepareClaudeImport(tx *transaction, active bool, previous *claudeImportSta
 	return next, tx.stageFileWithExistingMode(claudeFilename, []byte(updated), 0o644, info)
 }
 
-func planClaudeImport(body string, active, exists bool, previous *claudeImportState) (string, *claudeImportState, error) {
-	start, end, err := findClaudeImport(body)
+func planClaudeImport(body, line string, exists bool, previous *claudeImportState) (string, *claudeImportState, error) {
+	expected := line
+	if previous != nil {
+		expected = previous.line()
+	}
+	start, end, err := findClaudeImport(body, expected)
 	if err != nil {
 		return "", nil, err
 	}
-	if active {
-		if start >= 0 {
-			if previous == nil {
-				previous = &claudeImportState{}
-			}
-			return body, previous, nil
+	if start >= 0 && line == expected {
+		if previous == nil {
+			previous = &claudeImportState{Line: line}
 		}
-		for line := range strings.SplitSeq(body, "\n") {
-			if strings.TrimSuffix(line, "\r") == claudeImportLine {
-				return body, nil, nil
-			}
-		}
-		newline := lineEndingForAppend(body)
-		block := claudeImportBlock
-		if newline == "\r\n" {
-			block = claudeImportBlockCRLF
-		}
-		state := &claudeImportState{Created: !exists}
-		if body != "" && !strings.HasSuffix(body, "\n") {
-			state.Separator = newline
-		}
-		return body + state.Separator + block, state, nil
+		return body, previous, nil
 	}
-	if start < 0 || previous == nil {
+	if start >= 0 {
+		body = removeImport(body, start, end, previous.Separator)
+		exists = !previous.Created || body != ""
+	}
+	if line == "" {
 		return body, nil, nil
 	}
+	for existing := range strings.SplitSeq(body, "\n") {
+		if strings.TrimSuffix(existing, "\r") == line {
+			return body, nil, nil
+		}
+	}
+	newline := lineEndingForAppend(body)
+	state := &claudeImportState{Created: !exists, Line: line}
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		state.Separator = newline
+	}
+	return body + state.Separator + importBlock(line, newline), state, nil
+}
+
+func removeImport(body string, start, end int, separator string) string {
 	// A newline inserted before the block also separates any later user text.
-	separator := previous.Separator
 	if end == len(body) && (separator == "\n" || separator == "\r\n") && strings.HasSuffix(body[:start], separator) {
 		start -= len(separator)
 	}
-	return body[:start] + body[end:], nil, nil
+	return body[:start] + body[end:]
 }
 
-func findClaudeImport(body string) (int, int, error) {
+func findClaudeImport(body, line string) (int, int, error) {
 	count := strings.Count(body, claudeImportPrefix)
 	if count == 0 {
 		return -1, 0, nil
@@ -110,7 +130,8 @@ func findClaudeImport(body string) (int, int, error) {
 	start := strings.Index(body, claudeImportBegin)
 	if count == 2 && start >= 0 && (start == 0 || body[start-1] == '\n') {
 		rest := body[start:]
-		for _, block := range []string{claudeImportBlock, claudeImportBlockCRLF} {
+		for _, newline := range []string{"\n", "\r\n"} {
+			block := importBlock(line, newline)
 			if strings.HasPrefix(rest, block) {
 				return start, start + len(block), nil
 			}

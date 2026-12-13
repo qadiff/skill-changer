@@ -23,19 +23,22 @@ const (
 )
 
 type config struct {
-	Source     string            `toml:"source"`
-	Target     *string           `toml:"target,omitempty"`
-	Targets    []string          `toml:"targets,omitempty"`
-	SkillMode  string            `toml:"skill_mode,omitempty"`
-	AgentsBase string            `toml:"agents_base,omitempty"`
-	Claude     bool              `toml:"claude,omitempty"`
-	Roles      map[string]role   `toml:"roles,omitempty"`
-	Settings   map[string]string `toml:"settings,omitempty"`
+	Source       string             `toml:"source"`
+	Target       *string            `toml:"target,omitempty"`
+	Targets      []string           `toml:"targets,omitempty"`
+	LegacyMode   *string            `toml:"skill_mode,omitempty"`
+	Defaults     defaults           `toml:"defaults"`
+	Instructions *instructionConfig `toml:"instructions,omitempty"`
+	AgentsBase   string             `toml:"agents_base,omitempty"`
+	Claude       bool               `toml:"claude,omitempty"`
+	Roles        map[string]role    `toml:"roles,omitempty"`
+	Settings     map[string]string  `toml:"settings,omitempty"`
 }
 
 type role struct {
-	Skills       []string `toml:"skills"`
-	Instructions string   `toml:"instructions,omitempty"`
+	Entries      []any `toml:"skills"`
+	skills       []skillSpec
+	Instructions string `toml:"instructions,omitempty"`
 }
 
 func decodeConfig(root *os.Root) (config, error) {
@@ -45,7 +48,7 @@ func decodeConfig(root *os.Root) (config, error) {
 	}
 	defer file.Close()
 
-	cfg := config{SkillMode: skillModeLink}
+	cfg := config{Defaults: defaults{Mode: skillModeLink}, Instructions: &instructionConfig{}}
 	if err := toml.NewDecoder(file).DisallowUnknownFields().Decode(&cfg); err != nil {
 		return config{}, fmt.Errorf("%s: %w", configFilename, err)
 	}
@@ -61,8 +64,8 @@ func decodeConfig(root *os.Root) (config, error) {
 	default:
 		cfg.Targets = []string{".skill"}
 	}
-	if cfg.SkillMode != skillModeLink && cfg.SkillMode != skillModeCopy {
-		return config{}, fmt.Errorf("%s: skill_mode must be %q or %q, got %q", configFilename, skillModeLink, skillModeCopy, cfg.SkillMode)
+	if err := cfg.resolveModes(); err != nil {
+		return config{}, fmt.Errorf("%s: %w", configFilename, err)
 	}
 	return cfg, nil
 }
@@ -213,4 +216,20 @@ func overlapsAnyPath(root, path string, others []string) bool {
 func pathContains(parent, child string) bool {
 	rel, err := filepath.Rel(strings.ToLower(parent), strings.ToLower(child))
 	return err == nil && filepath.IsLocal(rel)
+}
+
+func libraryPath(library, name string) (string, error) {
+	path := filepath.FromSlash(name)
+	if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
+		return "", fmt.Errorf("invalid library path %q", name)
+	}
+	source, err := resolveInput(library, path)
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(library, source)
+	if err != nil || !filepath.IsLocal(relative) {
+		return "", fmt.Errorf("skill path must stay within source: %q", name)
+	}
+	return source, nil
 }

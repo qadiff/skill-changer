@@ -9,6 +9,7 @@ import (
 )
 
 type instructionState struct {
+	Files          map[string]string             `json:"files,omitempty"`
 	BaseSource     string                        `json:"base_source,omitempty"`
 	FolderAnchor   *string                       `json:"folder_anchor,omitempty"`
 	Sections       map[string]instructionSection `json:"sections,omitempty"`
@@ -43,15 +44,39 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	}
 
 	reserved := slices.Concat(skillTargets, []string{stateDirectory, overrideAgents})
-	if cfg.Claude || previous.Claude != nil {
+	agents, claude := cfg.Instructions.Agents, cfg.Instructions.Claude
+	if agents != nil || previous.Files[folderAgents] != "" {
+		reserved = append(reserved, folderAgents)
+	}
+	if cfg.Claude || previous.Claude != nil || claude != nil || previous.Files[claudeFilename] != "" {
+		for _, target := range skillTargets {
+			if pathsOverlap(target, claudeFilename) {
+				return preparedInstructions{}, fmt.Errorf("%s overlaps the skill target %q", claudeFilename, target)
+			}
+		}
 		reserved = append(reserved, claudeFilename)
 	}
 	merge := instructionMerge{root: tx.root, reserved: reserved}
 	if len(previous.Sections) == 0 && len(override.sections) != 0 {
 		merge.notes = append(merge.notes, "Recovered instructions from "+overrideAgents+" without a saved baseline. Review them against the source.")
 	}
-	next, common, err := merge.common(cfg.AgentsBase, previous)
+	agentsFile, err := merge.libraryFile(cfg.Source, agents)
 	if err != nil {
+		return preparedInstructions{}, fmt.Errorf("instructions.agents: %w", err)
+	}
+	claudeFile, err := merge.libraryFile(cfg.Source, claude)
+	if err != nil {
+		return preparedInstructions{}, fmt.Errorf("instructions.claude: %w", err)
+	}
+	next := instructionState{BaseSource: agentsFile.source}
+	common := merge.files[agentsFile.source]
+	if agents == nil {
+		next, common, err = merge.common(cfg.AgentsBase, previous)
+		if err != nil {
+			return preparedInstructions{}, err
+		}
+	}
+	if err := next.place(tx, folderAgents, agentsFile, previous.Files[folderAgents]); err != nil {
 		return preparedInstructions{}, err
 	}
 	// The empty section name holds the common instructions.
@@ -61,7 +86,14 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 		return preparedInstructions{}, err
 	}
 
-	generated := renderInstructions(next.Sections, order)
+	// Codex prefers an override over AGENTS.md. Keep the live file visible
+	// when there are no extra instructions or saved edits to compose.
+	generated := ""
+	if agents == nil || len(next.Sections) > 1 || next.Sections[""].Applied != common {
+		generated = renderInstructions(next.Sections, order)
+	} else if !override.owned && override.text != "" {
+		return preparedInstructions{}, fmt.Errorf("existing %s would hide %s", overrideAgents, folderAgents)
+	}
 	digest := ""
 	if generated != "" {
 		digest = fileDigest([]byte(generated), 0)
@@ -71,9 +103,15 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	if err := override.stage(tx, generated); err != nil {
 		return preparedInstructions{}, err
 	}
-	claudeActive := cfg.Claude && generated != ""
-	next.Claude, err = prepareClaudeImport(tx, claudeActive, previous.Claude, skillTargets)
-	if err != nil {
+	line := ""
+	if cfg.Claude {
+		if generated != "" {
+			line = claudeImportLine
+		} else if agents != nil {
+			line = "@" + folderAgents
+		}
+	}
+	if err := next.placeClaude(tx, previous, claudeFile, line); err != nil {
 		return preparedInstructions{}, err
 	}
 	return preparedInstructions{
@@ -89,7 +127,7 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 	if err != nil {
 		return instructionState{}, err
 	}
-	if override.owned && len(previous.Sections) == 0 && previous.Claude == nil {
+	if override.owned && len(previous.Sections) == 0 && previous.Claude == nil && previous.Files[claudeFilename] == "" {
 		previous.Claude, err = inheritedClaudeImport(tx.root)
 		if err != nil {
 			return instructionState{}, err
@@ -98,10 +136,17 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 	if err := override.stage(tx, ""); err != nil {
 		return instructionState{}, err
 	}
-	if _, err := prepareClaudeImport(tx, false, previous.Claude, nil); err != nil {
+	var cleared instructionState
+	for _, path := range sortedKeys(previous.Files) {
+		if err := cleared.place(tx, path, itemSource{}, previous.Files[path]); err != nil {
+			return instructionState{}, err
+		}
+	}
+	if _, err := prepareClaudeImport(tx, "", previous.Claude); err != nil {
 		return instructionState{}, err
 	}
 
+	previous.Files = nil
 	previous.Claude = nil
 	previous.OverrideDigest = nil
 	previous.Sections = make(map[string]instructionSection)

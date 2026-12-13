@@ -32,7 +32,7 @@ func (m *instructionMerge) common(basePath string, previous instructionState) (i
 		}
 		info.BaseSource = base.path
 	}
-	if !base.directory && base.path == filepath.Join(root.Name(), folderAgents) {
+	if previous.Files[folderAgents] != "" || (!base.directory && base.path == filepath.Join(root.Name(), folderAgents)) {
 		return info, base.text, nil
 	}
 	folder, folderInfo, err := worktreeMarkdown(root, folderAgents)
@@ -170,8 +170,12 @@ func (m *instructionMerge) source(path string, allowDirectory bool) (instruction
 	if err != nil {
 		return instructionSource{}, err
 	}
-	if overlapsAnyPath(root, absolute, m.reserved) {
-		return instructionSource{}, fmt.Errorf("instruction source overlaps generated files: %q", path)
+	return m.resolvedSource(absolute, allowDirectory)
+}
+
+func (m *instructionMerge) resolvedSource(absolute string, allowDirectory bool) (instructionSource, error) {
+	if overlapsAnyPath(m.root.Name(), absolute, m.reserved) {
+		return instructionSource{}, fmt.Errorf("instruction source overlaps generated files: %q", absolute)
 	}
 	info, err := os.Lstat(absolute)
 	if err != nil {

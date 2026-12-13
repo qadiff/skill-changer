@@ -44,13 +44,9 @@ target=".agents/skills"
 if [[ "$agent" == claude ]]; then
     target=".claude/skills"
 fi
-{
-    if [[ "$mode" == copy ]]; then
-        printf 'skill_mode = "copy"\n'
-    fi
-    sed "s@^target = \".agents/skills\"@target = \"$target\"@" \
-        "$quickstart/project/skill-changer.toml"
-} > "$review/skill-changer.toml"
+sed -e "s@^target = \".agents/skills\"@target = \"$target\"@" \
+    -e "s@^mode = \"link\"@mode = \"$mode\"@" \
+    "$quickstart/project/skill-changer.toml" > "$review/skill-changer.toml"
 
 "$cli" sync --source "$quickstart/library" --target "$review/library"
 cd -- "$review"

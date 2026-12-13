@@ -49,11 +49,38 @@ skill-changer status
 
 共有ライブラリのコピーと更新には `skill-changer sync` を使います。コマンド一覧は `skill-changer --help` で確認でき、エージェントから使う場合は専用スキルを渡せます。 [エージェント向けスキル](skills/skill-changer/SKILL.md)
 
+## スキルと指示書の配置方法を選ぶ
+
+次の `skill-changer.toml` で `skill-changer load implement` を実行すると、両方の配置先に `backend` をリンクし、`frontend` をコピーします。プロジェクトの `AGENTS.md` は `library/_shared/AGENTS.md` へのリンクになり、`CLAUDE.md` には `@library/_shared/CLAUDE.md` が追加されます。
+
+```toml
+source = "library"
+targets = [".agents/skills", ".claude/skills"]
+
+[defaults]
+mode = "link"
+
+[instructions.agents]
+source = "_shared/AGENTS.md"
+
+[instructions.claude]
+source = "_shared/CLAUDE.md"
+mode = "import"
+
+[roles.implement]
+skills = ["backend", { name = "frontend", mode = "copy" }]
+```
+
+- スキル名と各指示書の `source` はライブラリからの相対パスです。個別の `mode` を省略すると `[defaults]` の `mode` が適用されます。どちらも省略した場合は `link` です。従来の `skill_mode` はスキルの既定値だけを上書きします。同じスキルを複数のロールで選ぶ場合は配置方法をそろえてください。
+- `link` では配置先から元ファイルを編集できます。`copy` は独立したファイルやディレクトリを作ります。どちらも管理外の既存ファイルは上書きしません。コピーに手元の変更があると、更新や削除を中止することがあります。
+- `import` は `instructions.claude` 専用です。`CLAUDE.md` の手書き部分を残し、目印の付いた参照だけを管理します。ロールごとに生成した指示を参照する場合は `[instructions.claude]` を省き、従来の `claude = true` を使います。合成が不要で `AGENTS.md` を直接配置するときは、こちらも `@AGENTS.md` を参照します。
+- 共通の指示書をそのまま配置する場合は `[instructions.agents]`、手元の指示書と合成する場合は従来の `agents_base` を使います。ロール固有の指示があるときは、[Codex が優先する](https://developers.openai.com/codex/guides/agents-md/) `AGENTS.override.md` に共通部分も含めます。元ファイルを編集したら、再度 `load` して合成結果を更新してください。
+
 ## 適用状態を確認する
 
 `skill-changer status` は最後に適用した role を表示します。`skill-changer status --verify` でコピーしたスキル、シンボリックリンク、生成した指示、Claude 用の参照を実ファイルと照合できます。全 worktree をまとめて確認するには `skill-changer status --all --verify --json` を使います。結果は各 worktree の `verification.ok` と `verification.issues` に入ります。指示の手編集に関する注意も含め、差異があれば終了コードは 1 です。
 
-既定のリンク方式でスキルを編集するとライブラリにも反映されます。`AGENTS.override.md` は生成ファイルで、セクションの編集はその worktree に保存されます。管理状態がない場合、`load` は生成ファイルのセクションを復元し、元の指示との照合を促すメッセージを表示します。`CLAUDE.md` では目印の付いた参照ブロックだけを管理します。手書きの `CLAUDE.md` を Git で管理したい場合、`init --agent claude` や `both` では `--gitignore` を省き、表示された除外候補を確認してください。
+既定のリンク方式でスキルを編集するとライブラリにも反映されます。`AGENTS.override.md` は生成ファイルで、セクションの編集はその worktree に保存されます。管理状態がない場合、`load` は生成ファイルのセクションを復元し、元の指示との照合を促すメッセージを表示します。手書きの `CLAUDE.md` を Git で管理したい場合、`init --agent claude` や `both` では `--gitignore` を省き、表示された除外候補を確認してください。
 
 `sync` はコピー元の各階層で `.git` と `.skill-changer` を除外します。同期先のスキル内にこれらがある場合は、削除を防ぐため処理を停止します。NUL を含まない UTF-8 テキストの LF と CRLF は同じ改行として比較します。改行だけの違いなら同期先を維持し、更新が必要な場合はコピー元の内容をそのまま配置します。
 

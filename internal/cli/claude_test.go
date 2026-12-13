@@ -8,11 +8,16 @@ import (
 	"testing"
 )
 
-func applyClaudeImport(t *testing.T, root string, active bool, previous *claudeImportState) *claudeImportState {
+const (
+	claudeImportBlock     = claudeImportBegin + "\n" + claudeImportLine + "\n" + claudeImportEnd + "\n"
+	claudeImportBlockCRLF = claudeImportBegin + "\r\n" + claudeImportLine + "\r\n" + claudeImportEnd + "\r\n"
+)
+
+func applyClaudeImport(t *testing.T, root, line string, previous *claudeImportState) *claudeImportState {
 	t.Helper()
 	tx := openTestTransaction(t, root)
 	defer tx.discardStaging()
-	state, err := prepareClaudeImport(tx, active, previous, nil)
+	state, err := prepareClaudeImport(tx, line, previous)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,16 +39,16 @@ func TestPlanClaudeImportPreservesExistingBody(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := tc.body + tc.separator + strings.ReplaceAll(claudeImportBlock, "\n", tc.newline)
-			wantState := claudeImportState{Separator: tc.separator}
-			body, state, err := planClaudeImport(tc.body, true, true, nil)
+			wantState := claudeImportState{Line: claudeImportLine, Separator: tc.separator}
+			body, state, err := planClaudeImport(tc.body, claudeImportLine, true, nil)
 			if err != nil || body != want || state == nil || *state != wantState {
 				t.Fatalf("add import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, want, wantState)
 			}
-			body, state, err = planClaudeImport(body, true, true, state)
+			body, state, err = planClaudeImport(body, claudeImportLine, true, state)
 			if err != nil || body != want || state == nil || *state != wantState {
 				t.Fatalf("reapply import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, want, wantState)
 			}
-			body, state, err = planClaudeImport(body, false, true, state)
+			body, state, err = planClaudeImport(body, "", true, state)
 			if err != nil || body != tc.body || state != nil {
 				t.Fatalf("remove import = %q, state = %#v, error = %v, want %q", body, state, err, tc.body)
 			}
@@ -58,14 +63,14 @@ func TestClaudeImportCreatedFileAndUserAdditions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			state := applyClaudeImport(t, root, true, nil)
+			state := applyClaudeImport(t, root, claudeImportLine, nil)
 			if state == nil || !state.Created {
 				t.Fatal("missing created-file ownership")
 			}
 			if tc.user != "" {
 				writeTestFile(t, root, claudeFilename, claudeImportBlock+tc.user)
 			}
-			applyClaudeImport(t, root, false, state)
+			applyClaudeImport(t, root, "", state)
 			if tc.user == "" {
 				absent(t, root, claudeFilename)
 			} else {
@@ -86,8 +91,8 @@ func TestClaudeImportPreservesFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	var previous *claudeImportState
-	for _, active := range []bool{true, false} {
-		previous = applyClaudeImport(t, root, active, previous)
+	for _, line := range []string{claudeImportLine, ""} {
+		previous = applyClaudeImport(t, root, line, previous)
 		requireFilePermissions(t, path, 0o600)
 	}
 }
@@ -96,18 +101,18 @@ func TestClaudeImportManualAndInheritedImports(t *testing.T) {
 	root := t.TempDir()
 	manual := "# Instructions\r\n@AGENTS.override.md\r\n"
 	writeTestFile(t, root, claudeFilename, manual)
-	if state := applyClaudeImport(t, root, true, nil); state != nil {
+	if state := applyClaudeImport(t, root, claudeImportLine, nil); state != nil {
 		t.Fatal("manual import should remain unmanaged")
 	}
 	requireContents(t, root, claudeFilename, manual)
-	applyClaudeImport(t, root, false, nil)
+	applyClaudeImport(t, root, "", nil)
 	requireContents(t, root, claudeFilename, manual)
 	writeTestFile(t, root, claudeFilename, claudeImportBlock)
-	state := applyClaudeImport(t, root, true, nil)
+	state := applyClaudeImport(t, root, claudeImportLine, nil)
 	if state == nil || state.Created {
 		t.Fatal("inherited block must not own the file")
 	}
-	applyClaudeImport(t, root, false, state)
+	applyClaudeImport(t, root, "", state)
 	requireContents(t, root, claudeFilename, "")
 }
 
@@ -122,15 +127,15 @@ func TestClaudeImportRejectsMalformedMarkersWithoutStaging(t *testing.T) {
 		{"text attached to end marker", strings.TrimSuffix(claudeImportBlock, "\n") + "inline text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, active := range []bool{true, false} {
+			for _, line := range []string{claudeImportLine, ""} {
 				root := t.TempDir()
 				writeTestFile(t, root, claudeFilename, tc.body)
 				tx := openTestTransaction(t, root)
-				if _, err := prepareClaudeImport(tx, active, &claudeImportState{}, nil); err == nil {
-					t.Errorf("accepted malformed markers with active=%t", active)
+				if _, err := prepareClaudeImport(tx, line, &claudeImportState{}); err == nil {
+					t.Errorf("accepted malformed markers with line=%q", line)
 				}
 				if len(tx.changes) != 0 {
-					t.Fatalf("staged changes with active=%t", active)
+					t.Fatalf("staged changes with line=%q", line)
 				}
 				requireContents(t, root, claudeFilename, tc.body)
 			}
@@ -143,7 +148,7 @@ func TestClaudeImportDisabledWithoutStateSkipsDestination(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, claudeFilename), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	applyClaudeImport(t, root, false, nil)
+	applyClaudeImport(t, root, "", nil)
 }
 
 func TestClaudeImportRemovalKeepsUserTextAfterBlock(t *testing.T) {
@@ -154,12 +159,12 @@ func TestClaudeImportRemovalKeepsUserTextAfterBlock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeTestFile(t, root, claudeFilename, tc.original)
-			state := applyClaudeImport(t, root, true, nil)
+			state := applyClaudeImport(t, root, claudeImportLine, nil)
 			prefix := tc.original + tc.separator
 			addition := "More notes" + tc.separator
 			writeTestFile(t, root, claudeFilename, prefix+claudeImportBlockCRLF+addition)
 
-			applyClaudeImport(t, root, false, state)
+			applyClaudeImport(t, root, "", state)
 			requireContents(t, root, claudeFilename, prefix+addition)
 		})
 	}
@@ -173,9 +178,9 @@ func TestClaudeImportRecognizesBlockWithoutFinalNewline(t *testing.T) {
 			block := strings.ReplaceAll(strings.TrimSuffix(claudeImportBlock, "\n"), "\n", tc.newline)
 			writeTestFile(t, root, claudeFilename, notes+block)
 
-			state := applyClaudeImport(t, root, true, nil)
+			state := applyClaudeImport(t, root, claudeImportLine, nil)
 			requireContents(t, root, claudeFilename, notes+block)
-			applyClaudeImport(t, root, false, state)
+			applyClaudeImport(t, root, "", state)
 			requireContents(t, root, claudeFilename, notes)
 		})
 	}

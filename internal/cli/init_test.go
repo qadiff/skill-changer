@@ -52,7 +52,7 @@ func TestInitCreatesConfigForAgentsAndModes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Source != tc.source || !slices.Equal(cfg.Targets, tc.targets) || cfg.SkillMode != tc.mode || cfg.Claude != tc.claude {
+			if cfg.Source != tc.source || !slices.Equal(cfg.Targets, tc.targets) || cfg.Defaults.Mode != tc.mode || cfg.LegacyMode != nil || cfg.Claude != tc.claude {
 				t.Fatalf("generated config = %+v, want source %q, targets %q, mode %q, claude %t", cfg, tc.source, tc.targets, tc.mode, tc.claude)
 			}
 			if (cfg.Target != nil) != (len(tc.targets) == 1) {

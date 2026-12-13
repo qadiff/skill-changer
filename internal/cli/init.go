@@ -21,14 +21,14 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
 	agent := flags.String("agent", "codex", "target agent: codex, claude, or both")
 	source := flags.String("source", "", "skill library directory")
-	mode := flags.String("mode", skillModeLink, "skill placement mode: link or copy")
+	mode := flags.String("mode", skillModeLink, "default placement mode: link or copy")
 	updateIgnore := flags.Bool("gitignore", false, "append generated paths to .gitignore")
 	force := flags.Bool("force", false, "overwrite existing skill-changer.toml")
 	if ok, err := parseCommandFlags(flags, args, stdout, initUsage); !ok {
 		return err
 	}
 
-	cfg := config{Source: *source, SkillMode: *mode}
+	cfg := config{Source: *source, Defaults: defaults{Mode: *mode}}
 	switch *agent {
 	case "codex":
 		cfg.Targets = []string{".agents/skills"}
@@ -41,8 +41,8 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("agent must be codex, claude, or both, got %q", *agent)
 	}
-	if cfg.SkillMode != skillModeLink && cfg.SkillMode != skillModeCopy {
-		return fmt.Errorf("mode must be %q or %q, got %q", skillModeLink, skillModeCopy, cfg.SkillMode)
+	if err := checkMode("mode", *mode); err != nil {
+		return err
 	}
 
 	rootPath := cwd
@@ -185,22 +185,15 @@ func renderInitConfig(cfg config, discovered []string) ([]byte, error) {
 		cfg.Target = &cfg.Targets[0]
 		cfg.Targets = nil
 	}
-	linkMode := cfg.SkillMode == skillModeLink
-	if linkMode {
-		cfg.SkillMode = ""
-	}
 	var b bytes.Buffer
 	encoder := toml.NewEncoder(&b)
 	if err := encoder.Encode(cfg); err != nil {
 		return nil, err
 	}
-	if linkMode {
-		b.WriteString("# skill_mode = \"copy\"\n")
-	}
 	b.WriteByte('\n')
 	if len(discovered) > 0 {
 		b.WriteString("[roles.default]\n")
-		err := encoder.SetArraysMultiline(true).Encode(role{Skills: discovered})
+		err := encoder.SetArraysMultiline(true).Encode(map[string][]string{"skills": discovered})
 		return b.Bytes(), err
 	}
 	b.WriteString(`[roles.review]

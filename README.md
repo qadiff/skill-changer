@@ -49,11 +49,38 @@ skill-changer status
 
 Use `skill-changer sync` to copy and update a shared library. Run `skill-changer --help` for all commands, or give your coding agent the CLI's skill. [Agent skill](skills/skill-changer/SKILL.md)
 
+## Choose how to install skills and instructions
+
+In this `skill-changer.toml`, `skill-changer load implement` links `backend`, copies `frontend` to both targets, links the project's `AGENTS.md` to `library/_shared/AGENTS.md`, and adds `@library/_shared/CLAUDE.md` to `CLAUDE.md`.
+
+```toml
+source = "library"
+targets = [".agents/skills", ".claude/skills"]
+
+[defaults]
+mode = "link"
+
+[instructions.agents]
+source = "_shared/AGENTS.md"
+
+[instructions.claude]
+source = "_shared/CLAUDE.md"
+mode = "import"
+
+[roles.implement]
+skills = ["backend", { name = "frontend", mode = "copy" }]
+```
+
+- Skill names and both instruction sources are relative to the library. An item's `mode` overrides the value in `[defaults]`. Both fall back to `link`. The legacy `skill_mode` key still overrides the default for skills only. Selected roles must agree on the mode for each skill.
+- `link` lets you edit the source through the installed path. `copy` installs an independent file or directory. Both modes require a free or previously managed destination. Local changes to a copy can block updates and removal.
+- Only `instructions.claude` accepts `import`. It manages a marked reference in `CLAUDE.md` and preserves personal notes. To import generated role instructions instead, keep `claude = true` and omit `[instructions.claude]`. If the CLI installs `AGENTS.md` directly and no override is needed, this setting imports `@AGENTS.md`.
+- Use `[instructions.agents]` for a single library file or keep `agents_base` to merge shared and local guidance. When a role adds instructions, `load` includes the common text in `AGENTS.override.md` because [Codex prefers the override](https://developers.openai.com/codex/guides/agents-md/). Run `load` again after editing the source to refresh that file.
+
 ## Check a worktree
 
 `skill-changer status` reports the last applied roles. Use `skill-changer status --verify` to check copies, symbolic links, generated instructions and managed Claude imports on disk. To check every worktree in a script, run `skill-changer status --all --verify --json`. Each result includes `verification.ok` and `verification.issues`. The command exits with code 1 if it finds any differences, including advisory notices for local instruction edits.
 
-By default, editing a linked skill changes the library. `AGENTS.override.md` is a generated file. Edits to its sections stay in the worktree. If the saved state is missing, `load` recovers sections from the generated file and prompts you to check them against the source. In `CLAUDE.md`, it manages only the marked import block. When using `init --agent claude` or `both`, omit `--gitignore` and review the suggested entries if you want to track a handwritten `CLAUDE.md`.
+By default, editing a linked skill changes the library. `AGENTS.override.md` is a generated file. Edits to its sections stay in the worktree. If the saved state is missing, `load` recovers sections from the generated file and prompts you to check them against the source. When using `init --agent claude` or `both`, omit `--gitignore` and review the suggested entries if you want to track a handwritten `CLAUDE.md`.
 
 `sync` skips nested `.git` and `.skill-changer` entries in the source. It stops if replacing an item would discard local metadata. It treats LF and CRLF as equivalent in UTF-8 text without NUL bytes. Unchanged files keep their line endings and updated files use the source bytes.
 

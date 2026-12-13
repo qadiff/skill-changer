@@ -26,12 +26,15 @@ func verifyAppliedState(root *os.Root, state loadState) *statusVerification {
 	managed := state.managedTargets()
 	for _, target := range sortedKeys(managed) {
 		for _, name := range sortedKeys(managed[target]) {
-			result.verifySkill(root, filepath.Join(target, name), managed[target][name])
+			result.verifyItem(root, filepath.Join(target, name), managed[target][name], "skill")
 		}
+	}
+	for _, path := range sortedKeys(state.Instructions.Files) {
+		result.verifyItem(root, path, state.Instructions.Files[path], "instructions")
 	}
 	result.verifyOverride(root, state)
 	if state.Instructions.Claude != nil {
-		result.verifyClaude(root)
+		result.verifyClaude(root, state.Instructions.Claude.line())
 	}
 	result.OK = len(result.Issues) == 0
 	return result
@@ -41,30 +44,30 @@ func (v *statusVerification) addError(path, kind, message string) {
 	v.Issues = append(v.Issues, verificationIssue{path, kind, "error", message})
 }
 
-func (v *statusVerification) verifySkill(root *os.Root, path, expected string) {
+func (v *statusVerification) verifyItem(root *os.Root, path, expected, kind string) {
 	info, err := inspectItemPath(root, path, true)
 	switch {
 	case err != nil:
-		v.addError(path, "unverifiable_skill", err.Error())
+		v.addError(path, "unverifiable_"+kind, err.Error())
 	case info == nil:
-		v.addError(path, "missing_skill", "Managed skill is missing")
+		v.addError(path, "missing_"+kind, "Managed "+kind+" missing")
 	default:
 		if target, isLink := strings.CutPrefix(expected, linkStatePrefix); isLink {
-			v.verifyLink(root, path, target, info)
+			v.verifyLink(root, path, target, info, kind == "instructions")
 		} else if !info.IsDir() && !info.Mode().IsRegular() {
-			v.addError(path, "changed_skill", "Expected a copied skill file or directory")
+			v.addError(path, "changed_"+kind, "Expected a copy")
 		} else {
 			digest, err := itemDigest(filepath.Join(root.Name(), path), digestWithPermissions)
 			if err != nil {
-				v.addError(path, "unverifiable_skill", err.Error())
+				v.addError(path, "unverifiable_"+kind, err.Error())
 			} else if digest != expected {
-				v.addError(path, "changed_skill", "Copied skill contents or permissions differ from the applied state")
+				v.addError(path, "changed_"+kind, "Copied contents or permissions differ from the applied state")
 			}
 		}
 	}
 }
 
-func (v *statusVerification) verifyLink(root *os.Root, path, expected string, info fs.FileInfo) {
+func (v *statusVerification) verifyLink(root *os.Root, path, expected string, info fs.FileInfo, fileOnly bool) {
 	if info.Mode()&os.ModeSymlink == 0 {
 		v.addError(path, "wrong_link", fmt.Sprintf("Expected a symbolic link to %q", expected))
 		return
@@ -84,6 +87,8 @@ func (v *statusVerification) verifyLink(root *os.Root, path, expected string, in
 		v.addError(path, "unverifiable_link", fmt.Sprintf("Cannot verify target %q. %s", target, err))
 	case info == nil:
 		v.addError(path, "broken_link", fmt.Sprintf("Symbolic link target %q is missing", target))
+	case fileOnly && !info.Mode().IsRegular():
+		v.addError(path, "broken_link", fmt.Sprintf("Instruction target %q must be a file", target))
 	case !info.IsDir() && !info.Mode().IsRegular():
 		v.addError(path, "broken_link", fmt.Sprintf("Symbolic link target %q must be a file or directory", target))
 	}
@@ -167,7 +172,7 @@ func checkOverrideStructure(text string, expected map[string]instructionSection)
 	return nil
 }
 
-func (v *statusVerification) verifyClaude(root *os.Root) {
+func (v *statusVerification) verifyClaude(root *os.Root, line string) {
 	data, info, err := readWorktreeFile(root, claudeFilename)
 	if err != nil {
 		v.addError(claudeFilename, "unverifiable_claude_import", err.Error())
@@ -177,12 +182,18 @@ func (v *statusVerification) verifyClaude(root *os.Root) {
 		v.addError(claudeFilename, "missing_claude_import", "CLAUDE.md is missing")
 		return
 	}
-	start, _, err := findClaudeImport(string(data))
+	start, _, err := findClaudeImport(string(data), line)
 	switch {
 	case err != nil:
 		v.addError(claudeFilename, "invalid_claude_import", err.Error())
 	case start < 0:
-		v.addError(claudeFilename, "missing_claude_import", "Managed import of AGENTS.override.md is missing")
+		v.addError(claudeFilename, "missing_claude_import", "Managed import "+line+" is missing")
+	case line != claudeImportLine && line != "@"+folderAgents: // Managed files are verified separately.
+		source := strings.ReplaceAll(strings.TrimPrefix(line, "@"), `\ `, " ")
+		info, err := os.Lstat(pathFrom(root.Name(), source))
+		if err != nil || !info.Mode().IsRegular() {
+			v.addError(claudeFilename, "broken_claude_import", "Cannot read imported file "+line)
+		}
 	}
 }
 

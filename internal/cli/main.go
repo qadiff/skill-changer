@@ -38,7 +38,9 @@ const usage = "Usage:\n" +
 
 List configured roles with roles. Inspect applied roles and skills with status.
 Put skill-changer.toml at the project root. Skills are linked by default.
-Set skill_mode = "copy" in the config to install copies.
+Set mode = "copy" under [defaults] for independent copies.
+Override mode per skill, [instructions.agents] or [instructions.claude].
+Only [instructions.claude] supports mode = "import".
 `
 
 func Main(version string) int {
@@ -197,7 +199,7 @@ func listRoles(cwd string, verbose, asJSON bool, stdout io.Writer) error {
 			r := cfg.Roles[name]
 			roles = append(roles, roleInfo{
 				Name:         name,
-				Skills:       jsonStringArray(r.Skills),
+				Skills:       jsonStringArray(r.skillNames()),
 				Instructions: r.Instructions,
 			})
 		}
@@ -208,7 +210,7 @@ func listRoles(cwd string, verbose, asJSON bool, stdout io.Writer) error {
 		fmt.Fprintln(table, "ROLE\tSKILLS\tINSTRUCTIONS")
 		for _, name := range names {
 			r := cfg.Roles[name]
-			skills := cmp.Or(strings.Join(r.Skills, ", "), "(none)")
+			skills := cmp.Or(strings.Join(r.skillNames(), ", "), "(none)")
 			instructions := cmp.Or(r.Instructions, "-")
 			fmt.Fprintf(table, "%s\t%s\t%s\n", statusCell(name), statusCell(skills), statusCell(instructions))
 		}

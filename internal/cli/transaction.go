@@ -204,7 +204,7 @@ func (item change) validJournalPaths() bool {
 		return false
 	}
 	path := filepath.ToSlash(item.Path)
-	return validOutputPath(path) || path == stateFilename || path == syncFilename || path == overrideAgents
+	return validOutputPath(path) || path == stateFilename || path == syncFilename || path == overrideAgents || path == folderAgents
 }
 
 func recoverTransaction(root *os.Root) error {

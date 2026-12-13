@@ -15,17 +15,23 @@ const linkStatePrefix = "link:"
 // targetSkills maps each destination directory to its managed skill digests.
 type targetSkills map[string]map[string]string
 
+type itemSource struct {
+	source string
+	mode   string
+}
+
+type itemSources map[string]itemSource
+
 type plannedItem struct {
-	source    string // Empty when an item is no longer selected.
-	oldDigest string
-	managed   bool
+	itemSource // Empty when an item is no longer selected.
+	oldDigest  string
+	managed    bool
 }
 
 type itemPlanner struct {
 	root     *os.Root
 	rootPath string
 	scope    digestScope
-	link     bool         // Install a symlink to the selected skill.
 	tx       *transaction // Nil for a preview.
 }
 
@@ -102,7 +108,7 @@ func (previous targetSkills) removalPlan(root string) (map[string]plannedItem, m
 	return plan, old
 }
 
-func (p itemPlanner) prepare(previous targetSkills, targets []string, items map[string]string) (targetSkills, []itemAction, error) {
+func (p itemPlanner) prepare(previous targetSkills, targets []string, items itemSources) (targetSkills, []itemAction, error) {
 	plan, old := previous.removalPlan(p.rootPath)
 	outputs := slices.Concat(targets, []string{stateDirectory, overrideAgents})
 	installed := make(targetSkills, len(targets))
@@ -110,7 +116,7 @@ func (p itemPlanner) prepare(previous targetSkills, targets []string, items map[
 	for i, target := range targets {
 		installed[target] = make(map[string]string, len(items))
 		for _, name := range names {
-			path, source := filepath.Join(target, name), items[name]
+			path, source := filepath.Join(target, name), items[name].source
 			conflict := old.overlap(filepath.Join(p.rootPath, path))
 			if conflict == path {
 				conflict = "" // Updating the same managed item is allowed.
@@ -126,7 +132,7 @@ func (p itemPlanner) prepare(previous targetSkills, targets []string, items map[
 				return nil, nil, fmt.Errorf("skill %q overlaps previous managed path %q", name, conflict)
 			}
 			item := plan[path]
-			item.source = source
+			item.itemSource = items[name]
 			plan[path] = item
 		}
 
@@ -157,6 +163,10 @@ func (p itemPlanner) prepare(previous targetSkills, targets []string, items map[
 }
 
 func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string, error) {
+	kind := "skill"
+	if path == folderAgents || path == claudeFilename {
+		kind = "instruction file"
+	}
 	oldLink, wasLink := strings.CutPrefix(plan.oldDigest, linkStatePrefix)
 	// Worktree loads can replace or remove previously managed links in any mode.
 	info, err := p.inspect(path, p.scope == digestWithPermissions && wasLink)
@@ -164,7 +174,7 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		return "", "", err
 	}
 	if info != nil && !plan.managed {
-		return "", "", fmt.Errorf("skill destination is already in use: %q", path)
+		return "", "", fmt.Errorf("%s destination is already in use: %q", kind, path)
 	}
 
 	item := change{Path: path, HadOld: info != nil, Scope: p.scope}
@@ -177,7 +187,7 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 			return "", "", err
 		}
 		if item.OldLink != oldLink {
-			return "", "", fmt.Errorf("managed skill has local changes: %q", path)
+			return "", "", fmt.Errorf("managed %s has local changes: %q", kind, path)
 		}
 		current = plan.oldDigest
 	case p.scope == digestContents:
@@ -197,7 +207,7 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		}
 		item.oldDigest = current
 	}
-	digest, err := p.prepareReplacement(&item, plan.source, current)
+	digest, err := p.prepareReplacement(&item, plan.itemSource, current)
 	if err != nil {
 		return "", "", err
 	}
@@ -205,7 +215,7 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 		return digest, "", nil
 	}
 	if item.HadOld && current != plan.oldDigest {
-		return "", "", fmt.Errorf("managed skill has local changes: %q", path)
+		return "", "", fmt.Errorf("managed %s has local changes: %q", kind, path)
 	}
 	if p.tx != nil {
 		p.tx.changes = append(p.tx.changes, item)
@@ -220,11 +230,12 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 	}
 }
 
-func (p itemPlanner) prepareReplacement(item *change, source, current string) (string, error) {
+func (p itemPlanner) prepareReplacement(item *change, input itemSource, current string) (string, error) {
+	source := input.source
 	if source == "" {
 		return "", nil
 	}
-	if p.link {
+	if input.mode == skillModeLink {
 		return p.prepareLink(item, source, current)
 	}
 	// For sync, copying does not affect the digest. Selected worktree skills
@@ -270,7 +281,7 @@ func (p itemPlanner) prepareLink(item *change, source, current string) (string, 
 		err = p.root.Symlink(source, item.Stage)
 	}
 	if err != nil {
-		return "", fmt.Errorf("link skill %q (set skill_mode = %q to copy skills): %w", item.Path, skillModeCopy, err)
+		return "", fmt.Errorf("link %q (set mode = %q to copy): %w", item.Path, skillModeCopy, err)
 	}
 	item.NewLink, err = p.root.Readlink(item.Stage)
 	if err != nil {

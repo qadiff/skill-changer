@@ -78,7 +78,7 @@ func readJSONFile(root *os.Root, path string, value any) (*fileVersion, error) {
 	return info, nil
 }
 
-func validateManagedItems(target string, items map[string]string) error {
+func validateManagedItems[T any](target string, items map[string]T) error {
 	names := make(map[string]struct{}, len(items))
 	for name := range items {
 		key := strings.ToLower(name)

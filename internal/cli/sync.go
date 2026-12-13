@@ -51,18 +51,18 @@ func syncCommand(cwd string, args []string, stdout, stderr io.Writer) error {
 	return syncLibrary(items, target, exists, *preview, stdout)
 }
 
-func libraryItems(source string) (map[string]string, error) {
+func libraryItems(source string) (itemSources, error) {
 	entries, err := os.ReadDir(source)
 	if err != nil {
 		return nil, fmt.Errorf("read source: %w", err)
 	}
-	items := make(map[string]string, len(entries))
+	items := make(itemSources, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
 		if isMetadataName(name) {
 			continue
 		}
-		items[name] = filepath.Join(source, name)
+		items[name] = itemSource{source: filepath.Join(source, name), mode: skillModeCopy}
 	}
 	return items, validateManagedItems(".", items)
 }
@@ -91,7 +91,7 @@ func readSyncState(root *os.Root) (syncState, error) {
 	return state, validateManagedItems(".", state.Skills)
 }
 
-func syncLibrary(items map[string]string, target string, exists, preview bool, stdout io.Writer) error {
+func syncLibrary(items itemSources, target string, exists, preview bool, stdout io.Writer) error {
 	// Use a portable digest so the manifest survives checkout on another OS.
 	planner := itemPlanner{rootPath: target, scope: digestContents}
 	if !exists {
@@ -134,7 +134,7 @@ func syncLibrary(items map[string]string, target string, exists, preview bool, s
 	return planner.sync(previous, items, stdout)
 }
 
-func (p itemPlanner) sync(previous syncState, items map[string]string, stdout io.Writer) error {
+func (p itemPlanner) sync(previous syncState, items itemSources, stdout io.Writer) error {
 	installed, actions, err := p.prepareSync(previous.Skills, items)
 	if err != nil {
 		return err
@@ -156,12 +156,12 @@ func (p itemPlanner) sync(previous syncState, items map[string]string, stdout io
 	return err
 }
 
-func (p itemPlanner) prepareSync(previous, items map[string]string) (map[string]string, []itemAction, error) {
+func (p itemPlanner) prepareSync(previous map[string]string, items itemSources) (map[string]string, []itemAction, error) {
 	installed, actions, err := p.prepare(targetSkills{".": previous}, []string{"."}, items)
 	return installed["."], actions, err
 }
 
-func checkInitialSync(root *os.Root, items map[string]string) error {
+func checkInitialSync(root *os.Root, items itemSources) error {
 	info, err := inspectPath(root, stateDirectory)
 	if err != nil || info != nil {
 		return err
