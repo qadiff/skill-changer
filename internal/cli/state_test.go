@@ -127,6 +127,7 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 	}
 	withoutLock := treeSnapshot(t, root)
 	assertIncludes(t, command(t, root, "status"), "review")
+	assertIncludes(t, command(t, root, "status", "--verify"), "Verification passed")
 	assertIncludes(t, command(t, root, preview...), "Would sync 1 managed items")
 	requireTreeUnchanged(t, root, withoutLock)
 
@@ -136,7 +137,7 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 	tx := openTestTransaction(t, root)
 	stageTestFile(t, tx, "owned.md", "Interrupted replacement\n")
 	installTestChanges(t, tx, 1)
-	for _, args := range [][]string{{"status"}, preview} {
+	for _, args := range [][]string{{"status"}, {"status", "--verify"}, preview} {
 		requireUnchangedAfterError(t, root, "an operation was interrupted", args...)
 	}
 

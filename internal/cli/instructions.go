@@ -9,10 +9,11 @@ import (
 )
 
 type instructionState struct {
-	BaseSource   string                        `json:"base_source,omitempty"`
-	FolderAnchor *string                       `json:"folder_anchor,omitempty"`
-	Sections     map[string]instructionSection `json:"sections,omitempty"`
-	Claude       *claudeImportState            `json:"claude,omitempty"`
+	BaseSource     string                        `json:"base_source,omitempty"`
+	FolderAnchor   *string                       `json:"folder_anchor,omitempty"`
+	Sections       map[string]instructionSection `json:"sections,omitempty"`
+	OverrideDigest *string                       `json:"override_digest,omitempty"` // Nil for older manifests, empty when nothing was generated.
+	Claude         *claudeImportState            `json:"claude,omitempty"`
 }
 
 type instructionSection struct {
@@ -58,6 +59,11 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	}
 
 	generated := renderInstructions(next.Sections, order)
+	digest := ""
+	if generated != "" {
+		digest = fileDigest([]byte(generated), 0)
+	}
+	next.OverrideDigest = &digest
 	override.preserveEdits(next.Sections)
 	if err := override.stage(tx, generated); err != nil {
 		return preparedInstructions{}, err
@@ -94,6 +100,7 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 	}
 
 	previous.Claude = nil
+	previous.OverrideDigest = nil
 	previous.Sections = make(map[string]instructionSection)
 	override.preserveEdits(previous.Sections)
 	if len(previous.Sections) == 0 {

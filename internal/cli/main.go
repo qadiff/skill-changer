@@ -21,7 +21,7 @@ import (
 
 const (
 	rolesUsage   = "skill-changer roles [--verbose] [--json]"
-	statusUsage  = "skill-changer status [--all] [--json]"
+	statusUsage  = "skill-changer status [--all] [--json] [--verify]"
 	unloadUsage  = "skill-changer unload"
 	versionUsage = "skill-changer version"
 )
@@ -226,18 +226,20 @@ func statusCommand(cwd string, args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
 	all := flags.Bool("all", false, "include all Git worktrees")
 	asJSON := flags.Bool("json", false, "write JSON")
+	verify := flags.Bool("verify", false, "check managed files against the applied state")
 	if ok, err := parseCommandFlags(flags, args, stdout, statusUsage); !ok {
 		return err
 	}
-	return status(cwd, *all, *asJSON, stdout)
+	return status(cwd, *all, *asJSON, *verify, stdout)
 }
 
 type worktreeStatus struct {
-	Worktree string   `json:"worktree"`
-	Roles    []string `json:"roles"`
-	Skills   []string `json:"skills"`
-	Target   string   `json:"target"`
-	Targets  []string `json:"targets,omitempty"`
+	Worktree     string              `json:"worktree"`
+	Roles        []string            `json:"roles"`
+	Skills       []string            `json:"skills"`
+	Target       string              `json:"target"`
+	Targets      []string            `json:"targets,omitempty"`
+	Verification *statusVerification `json:"verification,omitempty"`
 }
 
 func (state loadState) status(path string) worktreeStatus {
@@ -267,30 +269,53 @@ func statusPaths(cwd string, all bool) ([]string, error) {
 	return []string{root}, nil
 }
 
-func status(cwd string, all, asJSON bool, stdout io.Writer) error {
+func status(cwd string, all, asJSON, verify bool, stdout io.Writer) error {
 	paths, err := statusPaths(cwd, all)
 	if err != nil {
 		return err
 	}
 	rows := make([]worktreeStatus, 0, len(paths))
+	failed := false
 	for _, path := range paths {
-		state, err := readAppliedState(path)
+		row, err := readAppliedState(path, verify)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		rows = append(rows, state.status(path))
+		rows = append(rows, row)
+		failed = failed || verify && !row.Verification.OK
 	}
 	if asJSON {
-		return json.NewEncoder(stdout).Encode(rows)
+		err = json.NewEncoder(stdout).Encode(rows)
+	} else {
+		err = writeStatusTable(stdout, rows)
 	}
+	if err != nil {
+		return err
+	}
+	if failed {
+		return errors.New("status verification found discrepancies")
+	}
+	return nil
+}
 
+func writeStatusTable(stdout io.Writer, rows []worktreeStatus) error {
 	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(table, "WORKTREE\tROLES\tSKILLS")
 	for _, row := range rows {
 		roles := cmp.Or(strings.Join(row.Roles, " "), "(none)")
 		fmt.Fprintf(table, "%s\t%s\t%d\n", statusCell(row.Worktree), statusCell(roles), len(row.Skills))
 	}
-	return table.Flush()
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Verification != nil {
+			if err := row.Verification.write(stdout, row.Worktree); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func sortedKeys[V any](values map[string]V) []string {

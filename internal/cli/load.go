@@ -57,19 +57,27 @@ func readState(root *os.Root) (loadState, error) {
 	return state, nil
 }
 
-func readAppliedState(path string) (loadState, error) {
+func readAppliedState(path string, verify bool) (worktreeStatus, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
-		return loadState{}, err
+		return worktreeStatus{}, err
 	}
 	defer root.Close()
 
 	unlock, err := lockState(root, true)
 	if err != nil {
-		return loadState{}, err
+		return worktreeStatus{}, err
 	}
 	defer unlock()
-	return readState(root)
+	state, err := readState(root)
+	if err != nil {
+		return worktreeStatus{}, err
+	}
+	row := state.status(path)
+	if verify {
+		row.Verification = verifyAppliedState(root, state)
+	}
+	return row, nil
 }
 
 // changeRoles unloads the worktree when no roles are requested.

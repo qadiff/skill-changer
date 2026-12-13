@@ -13,7 +13,7 @@ func TestFlagCommandUsage(t *testing.T) {
 	for _, tc := range []struct{ command, options string }{
 		{"init", "[--agent codex|claude|both] [--source <directory>] [--mode link|copy] [--gitignore] [--force]"},
 		{"roles", "[--verbose] [--json]"},
-		{"status", "[--all] [--json]"},
+		{"status", "[--all] [--json] [--verify]"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			synopsis := "skill-changer " + tc.command + " " + tc.options
