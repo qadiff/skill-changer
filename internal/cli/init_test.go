@@ -28,8 +28,8 @@ func TestInitCreatesConfigForAgentsAndModes(t *testing.T) {
 		},
 		{
 			name:    "claude copy",
-			args:    []string{"init", "--agent", "claude", "--mode", "copy", "--source", "my-skills"},
-			source:  "my-skills",
+			args:    []string{"init", "--agent", "claude", "--mode", "copy", "--source", "libraries/my-skills"},
+			source:  "libraries/my-skills",
 			targets: []string{".claude/skills"},
 			mode:    skillModeCopy,
 			claude:  true,
@@ -235,6 +235,53 @@ func TestInitRejectsInvalidArguments(t *testing.T) {
 	requireUnchangedAfterError(t, root, "agent must be", "init", "--agent", "other")
 	requireUnchangedAfterError(t, root, "mode must be", "init", "--mode", "hardlink")
 	requireUnchangedAfterError(t, root, "source path must be UTF-8", "init", "--source", "invalid-\xff")
+}
+
+func TestInitRejectsSourcesInsideGeneratedDirectories(t *testing.T) {
+	for _, source := range []string{".agents/skills", ".claude/skills/nested", stateDirectory + "/nested/library"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			args := []string{"init", "--agent", "both", "--source", source, "--gitignore"}
+			const message = "source must be outside the target and state directories"
+			requireUnchangedAfterError(t, root, message, args...)
+
+			writeTestFile(t, root, configFilename, testConfig)
+			writeTestFile(t, root, gitignoreFilename, "/keep/\n")
+			writeTestFile(t, root, filepath.Join(source, "example", "SKILL.md"), "Example\n")
+			requireUnchangedAfterError(t, root, message, append(args, "--force")...)
+		})
+	}
+}
+
+func TestInitRejectsSourceAliasesInsideGeneratedDirectories(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "project")
+	writeTestFile(t, root, ".agents/skills/example/SKILL.md", "Example\n")
+	symlinkTest(t, filepath.Join(root, ".agents/skills"), filepath.Join(root, "source-alias"))
+	symlinkTest(t, t.TempDir(), filepath.Join(root, ".agents/skills/external"))
+	rootAlias := filepath.Join(dir, "project-alias")
+	symlinkTest(t, root, rootAlias)
+
+	for _, source := range []string{"source-alias", "source-alias/missing/nested", ".agents/skills/external"} {
+		before := treeSnapshot(t, root)
+		requireCommandError(t, rootAlias, "source must be outside the target and state directories",
+			"init", "--source", source, "--gitignore")
+		requireTreeUnchanged(t, root, before)
+	}
+}
+
+func TestInitRejectsSourceFile(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "library", "Not a directory\n")
+	requireUnchangedAfterError(t, root, "source: expected a directory", "init", "--source", "library", "--gitignore")
+}
+
+func TestInitAcceptsWorktreeRootAsSource(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "example/SKILL.md", "Example\n")
+	command(t, root, "init", "--source", ".", "--mode", "copy", "--gitignore")
+	command(t, root, "load", "default")
+	requireContents(t, root, ".agents/skills/example/SKILL.md", "Example\n")
 }
 
 func TestInitRejectsConfigSymlink(t *testing.T) {

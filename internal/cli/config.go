@@ -96,13 +96,54 @@ func readConfig(root *os.Root) (config, error) {
 	if !info.IsDir() {
 		return config{}, fmt.Errorf("source is not a directory: %q", source)
 	}
-	for _, dir := range slices.Concat(cfg.Targets, []string{stateDirectory}) {
-		if pathContains(filepath.Join(root.Name(), dir), source) {
-			return config{}, errors.New("source must be outside the target and state directories")
-		}
+	if err := validateSourceLocation(root.Name(), source, cfg.Targets); err != nil {
+		return config{}, err
 	}
 	cfg.Source = source
 	return cfg, nil
+}
+
+// Resolve the existing ancestor before checking for overlap. Both init and
+// sync accept directories that have not been created yet.
+func resolveDirectory(target string, allowLeafLink bool) (string, bool, error) {
+	parent := target
+	info, err := os.Lstat(parent)
+	for errors.Is(err, os.ErrNotExist) && parent != filepath.Dir(parent) {
+		parent = filepath.Dir(parent)
+		info, err = os.Lstat(parent)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	exists := parent == target
+	if exists && !allowLeafLink && !info.IsDir() {
+		return "", false, fmt.Errorf("expected a directory at %q", target)
+	}
+	resolved, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", false, err
+	}
+	info, err = os.Stat(resolved)
+	if err != nil {
+		return "", false, err
+	}
+	if !info.IsDir() {
+		return "", false, fmt.Errorf("expected a directory at %q", resolved)
+	}
+	relative, err := filepath.Rel(parent, target)
+	if err != nil {
+		return "", false, err
+	}
+	return filepath.Join(resolved, relative), exists, nil
+}
+
+func validateSourceLocation(root, source string, targets []string) error {
+	for _, dir := range slices.Concat(targets, []string{stateDirectory}) {
+		if pathContains(filepath.Join(root, dir), source) {
+			return errors.New("source must be outside the target and state directories")
+		}
+	}
+	return nil
 }
 
 func resolveInput(root, path string) (string, error) {

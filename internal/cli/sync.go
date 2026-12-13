@@ -67,39 +67,11 @@ func libraryItems(source string) (map[string]string, error) {
 	return items, validateManagedItems(".", items)
 }
 
-// Resolve existing parent directories before comparing the paths, including
-// for a new destination underneath a symbolic link.
 func syncTarget(cwd, path string) (string, bool, error) {
-	target := filepath.Clean(pathFrom(cwd, path))
-	parent := target
-	info, err := os.Lstat(parent)
-	for errors.Is(err, os.ErrNotExist) && parent != filepath.Dir(parent) {
-		parent = filepath.Dir(parent)
-		info, err = os.Lstat(parent)
-	}
+	target, exists, err := resolveDirectory(filepath.Clean(pathFrom(cwd, path)), false)
 	if err != nil {
 		return "", false, err
 	}
-	exists := parent == target
-	if exists && !info.IsDir() {
-		return "", false, fmt.Errorf("expected a directory at %q", target)
-	}
-	resolved, err := filepath.EvalSymlinks(parent)
-	if err != nil {
-		return "", false, err
-	}
-	info, err = os.Stat(resolved)
-	if err != nil {
-		return "", false, err
-	}
-	if !info.IsDir() {
-		return "", false, fmt.Errorf("expected a directory at %q", resolved)
-	}
-	relative, err := filepath.Rel(parent, target)
-	if err != nil {
-		return "", false, err
-	}
-	target = filepath.Join(resolved, relative)
 	if hasMetadataComponent(target) {
 		return "", false, fmt.Errorf("cannot sync into a metadata directory: %q", target)
 	}

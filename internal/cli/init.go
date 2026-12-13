@@ -49,6 +49,10 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	if gitRoot, err := gitRevParsePath(cwd, "--show-toplevel"); err == nil {
 		rootPath = gitRoot
 	}
+	rootPath, err := filepath.EvalSymlinks(rootPath)
+	if err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return err
@@ -66,7 +70,22 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	if cfg.Source == "" {
 		cfg.Source = detectSourceDirectory(root)
 	}
-	content, err := renderInitConfig(cfg, discoverSkills(rootPath, cfg.Source))
+	if !utf8.ValidString(cfg.Source) {
+		return fmt.Errorf("source path must be UTF-8: %q", cfg.Source)
+	}
+	// The ignore paths cover the source entry even if it links elsewhere.
+	sourcePath := pathFrom(rootPath, cfg.Source)
+	if err := validateSourceLocation(rootPath, sourcePath, cfg.Targets); err != nil {
+		return err
+	}
+	sourceDir, _, err := resolveDirectory(sourcePath, true)
+	if err != nil {
+		return fmt.Errorf("source: %w", err)
+	}
+	if err := validateSourceLocation(rootPath, sourceDir, cfg.Targets); err != nil {
+		return err
+	}
+	content, err := renderInitConfig(cfg, discoverSkills(sourceDir))
 	if err != nil {
 		return err
 	}
@@ -138,11 +157,7 @@ func detectSourceDirectory(root *os.Root) string {
 	return "library"
 }
 
-func discoverSkills(rootPath, source string) []string {
-	dir, err := resolveInput(rootPath, source)
-	if err != nil {
-		return nil
-	}
+func discoverSkills(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -161,9 +176,6 @@ func discoverSkills(rootPath, source string) []string {
 }
 
 func renderInitConfig(cfg config, discovered []string) ([]byte, error) {
-	if !utf8.ValidString(cfg.Source) {
-		return nil, fmt.Errorf("source path must be UTF-8: %q", cfg.Source)
-	}
 	for _, skill := range discovered {
 		if !utf8.ValidString(skill) {
 			return nil, fmt.Errorf("skill directory name must be UTF-8: %q", skill)
