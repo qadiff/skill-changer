@@ -39,8 +39,8 @@ const usage = "Usage:\n" +
 List configured roles with roles. Inspect applied roles and skills with status.
 Put skill-changer.toml at the project root. Skills are linked by default.
 Set mode = "copy" under [defaults] for independent copies.
-Override mode per skill, [instructions.agents] or [instructions.claude].
-Only [instructions.claude] supports mode = "import".
+Override mode per skill or instruction file. Set agents and claude under
+[roles.<name>] to override [instructions] per role. Only claude supports import.
 `
 
 func Main(version string) int {
@@ -163,6 +163,22 @@ type roleInfo struct {
 	Name         string   `json:"name"`
 	Skills       []string `json:"skills"`
 	Instructions string   `json:"instructions,omitempty"`
+	instructionConfig
+}
+
+func (r roleInfo) instructionSummary() string {
+	var parts []string
+	if r.Instructions != "" {
+		parts = append(parts, r.Instructions)
+	}
+	add := func(name string, file *instructionFile) {
+		if file != nil {
+			parts = append(parts, fmt.Sprintf("%s = %s (%s)", name, file.Source, file.Mode))
+		}
+	}
+	add(folderAgents, r.Agents)
+	add(claudeFilename, r.Claude)
+	return cmp.Or(strings.Join(parts, ", "), "-")
 }
 
 func rolesCommand(cwd string, args []string, stdout io.Writer) error {
@@ -193,35 +209,34 @@ func listRoles(cwd string, verbose, asJSON bool, stdout io.Writer) error {
 		return err
 	}
 	names := sortedKeys(cfg.Roles)
-	if asJSON {
-		roles := make([]roleInfo, 0, len(names))
+	if !asJSON && !verbose {
 		for _, name := range names {
-			r := cfg.Roles[name]
-			roles = append(roles, roleInfo{
-				Name:         name,
-				Skills:       jsonStringArray(r.skillNames()),
-				Instructions: r.Instructions,
-			})
+			if _, err := fmt.Fprintln(stdout, statusCell(name)); err != nil {
+				return err
+			}
 		}
+		return nil
+	}
+	roles := make([]roleInfo, 0, len(names))
+	for _, name := range names {
+		r := cfg.Roles[name]
+		roles = append(roles, roleInfo{
+			Name:              name,
+			Skills:            r.skillNames(),
+			Instructions:      r.Instructions,
+			instructionConfig: r.withDefaults(cfg.Instructions),
+		})
+	}
+	if asJSON {
 		return json.NewEncoder(stdout).Encode(roles)
 	}
-	if verbose {
-		table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(table, "ROLE\tSKILLS\tINSTRUCTIONS")
-		for _, name := range names {
-			r := cfg.Roles[name]
-			skills := cmp.Or(strings.Join(r.skillNames(), ", "), "(none)")
-			instructions := cmp.Or(r.Instructions, "-")
-			fmt.Fprintf(table, "%s\t%s\t%s\n", statusCell(name), statusCell(skills), statusCell(instructions))
-		}
-		return table.Flush()
+	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(table, "ROLE\tSKILLS\tINSTRUCTIONS")
+	for _, r := range roles {
+		skills := cmp.Or(strings.Join(r.Skills, ", "), "(none)")
+		fmt.Fprintf(table, "%s\t%s\t%s\n", statusCell(r.Name), statusCell(skills), statusCell(r.instructionSummary()))
 	}
-	for _, name := range names {
-		if _, err := fmt.Fprintln(stdout, statusCell(name)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return table.Flush()
 }
 
 func statusCommand(cwd string, args []string, stdout io.Writer) error {

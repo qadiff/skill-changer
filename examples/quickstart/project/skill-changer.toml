@@ -22,6 +22,9 @@ mode = "link"
 skills = ["review-checklist"]
 # Optional role instructions. Use a project-relative or absolute Markdown file path.
 instructions = "library/_shared/review.md"
+# Optional per-role files, relative to source. Use a free destination for link or copy.
+# agents = { source = "review/AGENTS.md", mode = "link" }
+# claude = { source = "review/CLAUDE.md", mode = "import" }
 
 [roles.implement]
 skills = ["change-checklist"]

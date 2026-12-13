@@ -73,8 +73,22 @@ skills = ["backend", { name = "frontend", mode = "copy" }]
 
 - Skill names and both instruction sources are relative to the library. An item's `mode` overrides the value in `[defaults]`. Both fall back to `link`. The legacy `skill_mode` key still overrides the default for skills only. Selected roles must agree on the mode for each skill.
 - `link` lets you edit the source through the installed path. `copy` installs an independent file or directory. Both modes require a free or previously managed destination. Local changes to a copy can block updates and removal.
-- Only `instructions.claude` accepts `import`. It manages a marked reference in `CLAUDE.md` and preserves personal notes. To import generated role instructions instead, keep `claude = true` and omit `[instructions.claude]`. If the CLI installs `AGENTS.md` directly and no override is needed, this setting imports `@AGENTS.md`.
-- Use `[instructions.agents]` for a single library file or keep `agents_base` to merge shared and local guidance. When a role adds instructions, `load` includes the common text in `AGENTS.override.md` because [Codex prefers the override](https://developers.openai.com/codex/guides/agents-md/). Run `load` again after editing the source to refresh that file.
+- Only `CLAUDE.md` supports `import`. It manages a marked reference in `CLAUDE.md` and preserves personal notes. To import generated role instructions instead, keep `claude = true` and omit `[instructions.claude]`. If the CLI installs `AGENTS.md` directly and no override is needed, this setting imports `@AGENTS.md`.
+- Use `[instructions.agents]` for a single library file or keep `agents_base` to merge shared and local guidance. When a role sets `instructions = "..."`, `load` includes the common text in `AGENTS.override.md` because [Codex prefers the override](https://developers.openai.com/codex/guides/agents-md/). Run `load` again after editing the source to refresh that file.
+
+### Choose instruction files per role
+
+Add this role to the example above. Run `skill-changer load review` to select the review files and `skill-changer load implement` to return to the shared files. A role can select instructions without any skills.
+
+```toml
+[roles.review]
+agents = { source = "review/AGENTS.md", mode = "link" }
+claude = { source = "review/CLAUDE.md", mode = "import" }
+```
+
+- Set either or both files. Each selection overrides the corresponding shared setting, including `agents_base` or `claude = true`. A role file without a mode uses `[defaults]`.
+- You can combine roles that select different destinations. If roles disagree on the source or mode for the same destination, the command stops before installing anything.
+- Run `skill-changer roles --verbose` or `skill-changer roles --json` to inspect the files and modes each role selects on its own.
 
 ## Check a worktree
 

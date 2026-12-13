@@ -73,8 +73,22 @@ skills = ["backend", { name = "frontend", mode = "copy" }]
 
 - スキル名と各指示書の `source` はライブラリからの相対パスです。個別の `mode` を省略すると `[defaults]` の `mode` が適用されます。どちらも省略した場合は `link` です。従来の `skill_mode` はスキルの既定値だけを上書きします。同じスキルを複数のロールで選ぶ場合は配置方法をそろえてください。
 - `link` では配置先から元ファイルを編集できます。`copy` は独立したファイルやディレクトリを作ります。どちらも管理外の既存ファイルは上書きしません。コピーに手元の変更があると、更新や削除を中止することがあります。
-- `import` は `instructions.claude` 専用です。`CLAUDE.md` の手書き部分を残し、目印の付いた参照だけを管理します。ロールごとに生成した指示を参照する場合は `[instructions.claude]` を省き、従来の `claude = true` を使います。合成が不要で `AGENTS.md` を直接配置するときは、こちらも `@AGENTS.md` を参照します。
-- 共通の指示書をそのまま配置する場合は `[instructions.agents]`、手元の指示書と合成する場合は従来の `agents_base` を使います。ロール固有の指示があるときは、[Codex が優先する](https://developers.openai.com/codex/guides/agents-md/) `AGENTS.override.md` に共通部分も含めます。元ファイルを編集したら、再度 `load` して合成結果を更新してください。
+- `import` は `CLAUDE.md` 専用です。`CLAUDE.md` の手書き部分を残し、目印の付いた参照だけを管理します。ロールごとに生成した指示を参照する場合は `[instructions.claude]` を省き、従来の `claude = true` を使います。合成が不要で `AGENTS.md` を直接配置するときは、こちらも `@AGENTS.md` を参照します。
+- 共通の指示書をそのまま配置する場合は `[instructions.agents]`、手元の指示書と合成する場合は従来の `agents_base` を使います。ロールに `instructions = "…"` を指定すると、[Codex が優先する](https://developers.openai.com/codex/guides/agents-md/) `AGENTS.override.md` に共通部分も含めます。元ファイルを編集したら、再度 `load` して合成結果を更新してください。
+
+### ロールごとに指示書を切り替える
+
+上の設定に次のロールを追加すると、`skill-changer load review` でレビュー用の2ファイルに切り替わり、`skill-changer load implement` で共通設定に戻ります。スキルを指定せずに指示書だけを選ぶこともできます。
+
+```toml
+[roles.review]
+agents = { source = "review/AGENTS.md", mode = "link" }
+claude = { source = "review/CLAUDE.md", mode = "import" }
+```
+
+- `agents` と `claude` は片方だけでも指定できます。省略した側には共通設定が適用されます。ロールで指定した側は `agents_base` や `claude = true` よりも優先され、`mode` を省略すると `[defaults]` に従います。
+- 複数のロールを選ぶ場合、片方のロールで `agents`、もう片方で `claude` を指定できます。同じ配置先に異なる `source` や `mode` を指定すると、配置前にエラーになります。
+- `skill-changer roles --verbose` または `roles --json` で、各ロールを単独で選んだときの指示書と配置方法を確認できます。
 
 ## 適用状態を確認する
 

@@ -112,6 +112,9 @@ func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if err := cfg.selectInstructions(roles); err != nil {
+			return err
+		}
 	}
 	unlock, err := lockState(root, false)
 	if err != nil {
@@ -174,9 +177,12 @@ func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, 
 	if err := tx.commit(); err != nil {
 		return err
 	}
-	if len(cfg.Targets) == 1 {
+	switch {
+	case len(items) == 0:
+		fmt.Fprintf(stdout, "Loaded %s in %s\n", strings.Join(roles, " "), rootPath)
+	case len(cfg.Targets) == 1:
 		fmt.Fprintf(stdout, "Loaded %s in %s (%d managed items)\n", strings.Join(roles, " "), rootPath, len(items))
-	} else {
+	default:
 		fmt.Fprintf(stdout, "Loaded %s in %s (%d skills across %d targets)\n", strings.Join(roles, " "), rootPath, len(items), len(cfg.Targets))
 	}
 	for _, note := range instructions.notes {
@@ -210,7 +216,11 @@ func unloadRoles(tx *transaction, previous loadState, stdout io.Writer) error {
 	if err := tx.commit(); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Unloaded in %s (%d managed items removed)\n", rootPath, len(actions))
+	if len(actions) == 0 {
+		fmt.Fprintf(stdout, "Unloaded in %s\n", rootPath)
+	} else {
+		fmt.Fprintf(stdout, "Unloaded in %s (%d managed items removed)\n", rootPath, len(actions))
+	}
 	return nil
 }
 

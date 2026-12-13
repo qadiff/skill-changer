@@ -36,6 +36,7 @@ type config struct {
 }
 
 type role struct {
+	instructionConfig
 	Entries      []any `toml:"skills"`
 	skills       []skillSpec
 	Instructions string `toml:"instructions,omitempty"`
