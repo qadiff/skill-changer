@@ -65,19 +65,19 @@ func decodeConfig(root *os.Root) (config, error) {
 	default:
 		cfg.Targets = []string{".skill"}
 	}
+	if err := cfg.discoverRoleFiles(root); err != nil {
+		return config{}, err
+	}
 	if err := cfg.resolveModes(); err != nil {
 		return config{}, fmt.Errorf("%s: %w", configFilename, err)
 	}
 	return cfg, nil
 }
 
-func readConfig(root *os.Root) (config, error) {
+func readConfig(root *os.Root, requested []string) (config, error) {
 	cfg, err := decodeConfig(root)
 	if err != nil {
 		return config{}, err
-	}
-	if cfg.Source == "" {
-		return config{}, errors.New("source is required in skill-changer.toml")
 	}
 	for i, raw := range cfg.Targets {
 		target := filepath.Clean(filepath.FromSlash(raw))
@@ -88,6 +88,13 @@ func readConfig(root *os.Root) (config, error) {
 	}
 	if a, b, overlap := overlappingTargetPair(root.Name(), cfg.Targets); overlap {
 		return config{}, fmt.Errorf("targets %q and %q overlap", a, b)
+	}
+	// An instruction-only project can start with just .skill-changer, before sync.
+	if !cfg.needsLibrary(requested) {
+		return cfg, nil
+	}
+	if cfg.Source == "" {
+		return config{}, errors.New("source is required in skill-changer.toml")
 	}
 	source, err := resolveInput(root.Name(), cfg.Source)
 	if err != nil {

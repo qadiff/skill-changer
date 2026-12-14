@@ -84,6 +84,7 @@ func testPackageReleaseCommand(t *testing.T) (*exec.Cmd, string) {
 	for _, path := range []string{
 		"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "README.md", "README.ja.md", "SECURITY.md",
 		"examples/quickstart/project/skill-changer.toml", "examples/quickstart/project/.gitignore",
+		"examples/quickstart/project/.skill-changer/review/instructions.md",
 		"docs/media/skill-changer-demo.mp4", "docs/media/skill-changer-demo.gif",
 		"docs/media/too-many-skills.jpg", "skills/skill-changer/SKILL.md",
 	} {
@@ -162,7 +163,8 @@ func TestPackageReleaseIncludesDocumentationAndChecksums(t *testing.T) {
 			}
 			for _, path := range []string{
 				"README.md", "README.ja.md", "docs/media/skill-changer-demo.gif",
-				"docs/media/too-many-skills.jpg", "examples/quickstart/project/.gitignore", "skills/skill-changer/SKILL.md",
+				"docs/media/too-many-skills.jpg", "examples/quickstart/project/.gitignore",
+				"examples/quickstart/project/.skill-changer/review/instructions.md", "skills/skill-changer/SKILL.md",
 			} {
 				if !slices.Contains(entries, name+"/"+path) {
 					t.Errorf("%s is missing from %s", path, archive)

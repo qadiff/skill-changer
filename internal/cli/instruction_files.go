@@ -1,10 +1,13 @@
 package cli
 
-// Resolve new instruction sources relative to the library, like skill names.
-// Legacy agents_base and role instructions remain relative to the worktree.
-func (m *instructionMerge) libraryFile(library string, file *instructionFile) (itemSource, string, error) {
+// Role files live in the worktree. Other sources keep their library-relative meaning.
+func (m *instructionMerge) instructionFile(library string, file *instructionFile) (itemSource, string, error) {
 	if file == nil {
 		return itemSource{}, "", nil
+	}
+	if isRolePath(file.Source) {
+		input, err := m.source(file.Source, false)
+		return itemSource{input.path, file.Mode}, input.text, err
 	}
 	path, err := libraryPath(library, file.Source)
 	if err != nil {

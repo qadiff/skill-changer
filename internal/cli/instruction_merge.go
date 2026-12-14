@@ -166,6 +166,9 @@ type instructionSource struct {
 
 func (m *instructionMerge) source(path string, allowDirectory bool) (instructionSource, error) {
 	root := m.root.Name()
+	if isRolePath(path) {
+		return m.roleSource(path)
+	}
 	absolute, err := resolveInput(root, path)
 	if err != nil {
 		return instructionSource{}, err

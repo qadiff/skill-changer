@@ -20,15 +20,13 @@ mode = "link"
 # List skill folders or files relative to source.
 # Use { name = "review-checklist", mode = "copy" } to override the default.
 skills = ["review-checklist"]
-# Optional role instructions. Use a project-relative or absolute Markdown file path.
-instructions = "library/_shared/review.md"
-# Optional per-role files, relative to source. Use a free destination for link or copy.
-# agents = { source = "review/AGENTS.md", mode = "link" }
-# claude = { source = "review/CLAUDE.md", mode = "import" }
+# .skill-changer/review/instructions.md is added to the shared and project instructions.
+# For a dedicated CLAUDE.md, put it in .skill-changer/review/ and optionally set:
+# claude = { mode = "import" }
 
 [roles.implement]
 skills = ["change-checklist"]
-instructions = "library/_shared/implement.md"
+# .skill-changer/implement/instructions.md is picked up automatically.
 
 # Optional defaults. Map a destination below to a file with defaults for missing keys.
 # [settings]

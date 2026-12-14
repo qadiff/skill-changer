@@ -71,24 +71,38 @@ mode = "import"
 skills = ["backend", { name = "frontend", mode = "copy" }]
 ```
 
-- スキル名と各指示書の `source` はライブラリからの相対パスです。個別の `mode` を省略すると `[defaults]` の `mode` が適用されます。どちらも省略した場合は `link` です。従来の `skill_mode` はスキルの既定値だけを上書きします。同じスキルを複数のロールで選ぶ場合は配置方法をそろえてください。
+- この例のスキル名と指示書の `source` はライブラリからの相対パスです。個別の `mode` を省略すると `[defaults]` の `mode` が適用されます。どちらも省略した場合は `link` です。従来の `skill_mode` はスキルの既定値だけを上書きします。同じスキルを複数のロールで選ぶ場合は配置方法をそろえてください。
 - `link` では配置先から元ファイルを編集できます。`copy` は独立したファイルやディレクトリを作ります。どちらも管理外の既存ファイルは上書きしません。コピーに手元の変更があると、更新や削除を中止することがあります。
 - `import` は `CLAUDE.md` 専用です。`CLAUDE.md` の手書き部分を残し、目印の付いた参照だけを管理します。ロールごとに生成した指示を参照する場合は `[instructions.claude]` を省き、従来の `claude = true` を使います。合成が不要で `AGENTS.md` を直接配置するときは、こちらも `@AGENTS.md` を参照します。
 - 共通の指示書をそのまま配置する場合は `[instructions.agents]`、手元の指示書と合成する場合は従来の `agents_base` を使います。ロールに `instructions = "…"` を指定すると、[Codex が優先する](https://developers.openai.com/codex/guides/agents-md/) `AGENTS.override.md` に共通部分も含めます。元ファイルを編集したら、再度 `load` して合成結果を更新してください。
 
 ### ロールごとに指示書を切り替える
 
-上の設定に次のロールを追加すると、`skill-changer load review` でレビュー用の2ファイルに切り替わり、`skill-changer load implement` で共通設定に戻ります。スキルを指定せずに指示書だけを選ぶこともできます。
+`skill-changer.toml` に定義したロールの専用ファイルは、プロジェクト直下の `.skill-changer/<ロール名>/` に置きます。`init` は初期ロールごとに空のフォルダを作ります。後から追加したロールには、必要に応じてフォルダを作ってください。
+
+```text
+skill-changer.toml
+.skill-changer/
+  review/
+    AGENTS.md
+    CLAUDE.md
+  implement/
+    instructions.md
+```
+
+上の設定に次のロールを追加すると、`skill-changer load review` はレビュー用の `AGENTS.md` をリンクし、プロジェクトの `CLAUDE.md` に `@.skill-changer/review/CLAUDE.md` を追加します。指示書だけのロールも作れます。
 
 ```toml
 [roles.review]
-agents = { source = "review/AGENTS.md", mode = "link" }
-claude = { source = "review/CLAUDE.md", mode = "import" }
+claude = { mode = "import" }
 ```
 
-- `agents` と `claude` は片方だけでも指定できます。省略した側には共通設定が適用されます。ロールで指定した側は `agents_base` や `claude = true` よりも優先され、`mode` を省略すると `[defaults]` に従います。
+- ファイルごとに、ロールで明示した `source`、ロールフォルダの同名ファイル、共通設定の順で選びます。`agents = { source = "review/AGENTS.md" }` はライブラリを参照します。`.skill-changer/` で始まるパスはプロジェクトからの相対パスです。`mode` を省略するとロール専用ファイルには `[defaults]` が適用されます。
+- 既存の `AGENTS.md` に指示を足したい場合は、ロールフォルダに `instructions.md` を置きます。`load` は共通の指示と合成して `AGENTS.override.md` を生成します。ロールに `instructions` を明示した場合はそのパスが優先されます。
 - 複数のロールを選ぶ場合、片方のロールで `agents`、もう片方で `claude` を指定できます。同じ配置先に異なる `source` や `mode` を指定すると、配置前にエラーになります。
 - `skill-changer roles --verbose` または `roles --json` で、各ロールを単独で選んだときの指示書と配置方法を確認できます。
+
+別の worktree でも使う指示書はロールフォルダ内の元ファイルを Git にコミットしてください。ルートの `AGENTS.md` を `load` で切り替える場合は、`.gitignore` に `/AGENTS.md` を追加してください。以前の `.gitignore` に `/.skill-changer/` がある場合は、[サンプルの除外設定](examples/quickstart/project/.gitignore) に合わせて管理用の項目だけを除外します。`state.json`、`load.lock`、`sync.json`、`pending`、`finished` はロールフォルダ名には使えません。
 
 ## 適用状態を確認する
 

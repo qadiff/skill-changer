@@ -15,6 +15,6 @@ During setup, use `.agents/skills` as `target` for Codex, `.claude/skills` for C
 
 To manage whole instruction files, set a library-relative `source` and optional `mode` under `[instructions.agents]` or `[instructions.claude]`. Use `mode = "import"` only for Claude to preserve a handwritten `CLAUDE.md`. For generated instructions, use `agents_base` and `claude = true` in place of the respective instruction tables.
 
-Under `[roles.review]`, use `agents = { source = "review/AGENTS.md", mode = "link" }` and/or `claude = { source = "review/CLAUDE.md", mode = "import" }` to override individual shared files. Each source is relative to the library. Combined roles must agree on the source and mode for each destination.
+For a declared role such as `[roles.review]`, put optional `AGENTS.md`, `CLAUDE.md` and supplemental `instructions.md` in `.skill-changer/review/`. Use `claude = { mode = "import" }` to reference the role file while preserving personal notes. An explicit role source such as `agents = { source = "review/AGENTS.md" }` selects a library file ahead of the role directory. Combined roles must agree on the source and mode for each destination. Commit the role files to share them across worktrees. Keep runtime files out of Git.
 
 Use `sync --dry-run` to preview changes when distributing a source library to a project. If the CLI reports a conflict with local files, inspect it before retrying.

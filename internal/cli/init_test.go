@@ -98,7 +98,7 @@ func TestInitSkipsSymbolicLinkSkillMarkers(t *testing.T) {
 }
 
 func TestInitUpdatesGitignoreIdempotently(t *testing.T) {
-	const generated = "/.agents/skills/\n/.claude/skills/\n/.skill-changer/\n/AGENTS.override.md\n/CLAUDE.md\n"
+	const generated = "/.agents/skills/\n/.claude/skills/\n" + runtimeIgnore + "/AGENTS.override.md\n/CLAUDE.md\n"
 	for _, tc := range []struct{ name, existing, want string }{
 		{"create", "", generated},
 		{"append after unterminated line", "/node_modules/", "/node_modules/\n" + generated},
@@ -126,10 +126,11 @@ func TestInitUpdatesGitignoreIdempotently(t *testing.T) {
 func TestInitPrintsEntriesForManualGitignoreUpdate(t *testing.T) {
 	root := t.TempDir()
 	out := command(t, root, "init", "--agent", "both")
-	assertIncludes(t, out, "add any missing entries below to .gitignore", "/.agents/skills/\n/.claude/skills/\n/.skill-changer/\n/AGENTS.override.md\n/CLAUDE.md\n")
+	assertIncludes(t, out, "add any missing entries below to .gitignore", "/.agents/skills/\n/.claude/skills/\n"+runtimeIgnore+"/AGENTS.override.md\n/CLAUDE.md\n")
 	assertExcludes(t, out, "--gitignore", "--force")
 	absent(t, root, gitignoreFilename)
-	absent(t, root, stateDirectory)
+	absent(t, root, stateFilename)
+	absent(t, root, lockFilename)
 }
 
 func TestInitRoundTripsPathsWithTOMLControlCharacters(t *testing.T) {
@@ -222,7 +223,7 @@ func TestInitRestoresGitignoreWhenConfigInstallFails(t *testing.T) {
 			// A directory appearing at the config path prevents installation.
 			writeTestFile(t, dir, configFilename+"/keep.md", "Keep\n")
 			before := treeSnapshot(t, dir)
-			if err := writeInitFiles(root, []byte(testConfig), nil, gitignore); err == nil {
+			if err := writeInitFiles(root, starterConfig{content: []byte(testConfig), roles: []string{"review"}}, nil, gitignore); err == nil {
 				t.Fatal("init unexpectedly replaced a directory")
 			}
 			requireTreeUnchanged(t, dir, before)

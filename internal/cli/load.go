@@ -91,7 +91,7 @@ func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
 	var cfg config
 	var selected roleSelection
 	if len(requested) > 0 {
-		cfg, err = readConfig(root)
+		cfg, err = readConfig(root, requested)
 		if err != nil {
 			return err
 		}

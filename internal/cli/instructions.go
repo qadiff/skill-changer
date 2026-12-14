@@ -66,11 +66,11 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	if len(previous.Sections) == 0 && len(override.sections) != 0 {
 		merge.notes = append(merge.notes, "Recovered instructions from "+overrideAgents+" without a saved baseline. Review them against the source.")
 	}
-	agentsFile, common, err := merge.libraryFile(cfg.Source, selected.files.Agents)
+	agentsFile, common, err := merge.instructionFile(cfg.Source, selected.files.Agents)
 	if err != nil {
 		return preparedInstructions{}, fmt.Errorf("instructions.agents: %w", err)
 	}
-	claudeFile, _, err := merge.libraryFile(cfg.Source, selected.files.Claude)
+	claudeFile, _, err := merge.instructionFile(cfg.Source, selected.files.Claude)
 	if err != nil {
 		return preparedInstructions{}, fmt.Errorf("instructions.claude: %w", err)
 	}

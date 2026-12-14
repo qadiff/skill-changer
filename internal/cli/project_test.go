@@ -2,6 +2,14 @@ package cli
 
 import "testing"
 
+const runtimeIgnore = `!/.skill-changer/
+/.skill-changer/state.json
+/.skill-changer/load.lock
+/.skill-changer/sync.json
+/.skill-changer/pending
+/.skill-changer/finished
+`
+
 const testConfig = "skill_mode = \"copy\"\n" + defaultTestConfig
 
 const multiTargetTestConfig = `targets = [".agents/skills", ".claude/skills"]
@@ -47,7 +55,7 @@ func testProjectWithConfig(t *testing.T, config string) string {
 		"instructions/review.md":              "Report review findings.\n",
 		"instructions/implement.md":           "Implement the change.\n",
 		folderAgents:                          "# Common\n\nRun pnpm test.\n\nKeep examples current.\n",
-		".gitignore":                          "/.skill/\n/.skill-changer/\n/AGENTS.override.md\n",
+		".gitignore":                          "/.skill/\n" + runtimeIgnore + "/AGENTS.override.md\n",
 	}
 	for name, content := range files {
 		writeTestFile(t, root, name, content)

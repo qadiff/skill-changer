@@ -1,6 +1,11 @@
 /.agents/skills/
 /.claude/skills/
-/.skill-changer/
+!/.skill-changer/
+/.skill-changer/state.json
+/.skill-changer/load.lock
+/.skill-changer/sync.json
+/.skill-changer/pending
+/.skill-changer/finished
 /AGENTS.override.md
 /CLAUDE.md
 /library/.skill-changer/*

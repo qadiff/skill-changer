@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -214,7 +215,38 @@ func (item change) validJournalPaths() bool {
 	return validOutputPath(path) || path == stateFilename || path == syncFilename || path == overrideAgents || path == folderAgents
 }
 
+// A project may accidentally use a transaction directory as a role name.
+// Never remove its instructions during recovery, including on unload or sync.
+func checkTransactionDirectory(root *os.Root, dir string) error {
+	info, err := inspectPath(root, dir)
+	if err != nil || info == nil {
+		return err
+	}
+	entries, err := fs.ReadDir(root.FS(), dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		switch name {
+		case "journal.json", "journal.tmp", "merge":
+			continue
+		}
+		prefix, suffix, ok := strings.Cut(name, "-")
+		if ok && (prefix == "old" || prefix == "new") && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
+			continue
+		}
+		return fmt.Errorf("%q is reserved for transactions, move %q before retrying", dir, filepath.Join(dir, name))
+	}
+	return nil
+}
+
 func recoverTransaction(root *os.Root) error {
+	for _, dir := range []string{finishedDirectory, pendingDirectory} {
+		if err := checkTransactionDirectory(root, dir); err != nil {
+			return err
+		}
+	}
 	if err := root.RemoveAll(finishedDirectory); err != nil {
 		return err
 	}

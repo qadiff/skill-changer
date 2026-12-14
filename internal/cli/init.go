@@ -64,7 +64,7 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s already exists (use --force to overwrite)", configFilename)
 	}
 
-	content, err := cfg.initialConfig(root)
+	starter, err := cfg.initialConfig(root)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		}
 	}
 
-	if err := writeInitFiles(root, content, info, gitignore); err != nil {
+	if err := writeInitFiles(root, starter, info, gitignore); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "Created %s in %s\n", configFilename, rootPath)
@@ -90,31 +90,35 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	return nil
 }
 
-func (cfg config) initialConfig(root *os.Root) ([]byte, error) {
+type starterConfig struct {
+	content []byte
+	roles   []string
+}
+
+func (cfg config) initialConfig(root *os.Root) (starterConfig, error) {
 	if cfg.Source == "" {
 		cfg.Source = detectSourceDirectory(root)
 	}
 	if !utf8.ValidString(cfg.Source) {
-		return nil, fmt.Errorf("source path must be UTF-8: %q", cfg.Source)
+		return starterConfig{}, fmt.Errorf("source path must be UTF-8: %q", cfg.Source)
 	}
 	// The ignore paths cover the source entry even if it links elsewhere.
 	sourcePath := pathFrom(root.Name(), cfg.Source)
 	if err := validateSourceLocation(root.Name(), sourcePath, cfg.Targets); err != nil {
-		return nil, err
+		return starterConfig{}, err
 	}
 	sourceDir, _, err := resolveDirectory(sourcePath, true)
 	if err != nil {
-		return nil, fmt.Errorf("source: %w", err)
+		return starterConfig{}, fmt.Errorf("source: %w", err)
 	}
 	if err := validateSourceLocation(root.Name(), sourceDir, cfg.Targets); err != nil {
-		return nil, err
+		return starterConfig{}, err
 	}
 	return renderInitConfig(cfg, discoverSkills(sourceDir))
 }
 
-// Init has no state directory yet. Reuse the update and rollback logic in a
-// private directory without publishing a worktree journal.
-func writeInitFiles(root *os.Root, content []byte, previous *fileVersion, gitignore gitignoreUpdate) error {
+// Stage init outside the directory it may need to create.
+func writeInitFiles(root *os.Root, starter starterConfig, previous *fileVersion, gitignore gitignoreUpdate) error {
 	tx, err := beginTransaction(root, ".skill-changer-init-"+rand.Text())
 	if err != nil {
 		return err
@@ -125,10 +129,42 @@ func writeInitFiles(root *os.Root, content []byte, previous *fileVersion, gitign
 			return err
 		}
 	}
-	if err := tx.stageInitFile(configFilename, content, previous); err != nil {
+	if err := tx.stageInitDir(stateDirectory, 0o700); err != nil {
+		return err
+	}
+	for _, name := range starter.roles {
+		if err := tx.stageInitDir(filepath.Join(stateDirectory, name), 0o755); err != nil {
+			return err
+		}
+	}
+	if err := tx.stageInitFile(configFilename, starter.content, previous); err != nil {
 		return err
 	}
 	return tx.commitWithoutJournal()
+}
+
+// Preserve existing directories and their contents, even with init --force.
+func (tx *transaction) stageInitDir(path string, mode os.FileMode) error {
+	info, err := inspectPath(tx.root, path)
+	if err != nil {
+		return err
+	}
+	if info != nil {
+		if !info.IsDir() {
+			return fmt.Errorf("expected a directory at %q", path)
+		}
+		return nil
+	}
+	stage := tx.stagePath()
+	if err := tx.root.Mkdir(stage, mode); err != nil {
+		return err
+	}
+	digest, err := itemDigest(filepath.Join(tx.root.Name(), stage), digestWithPermissions)
+	if err != nil {
+		return err
+	}
+	tx.changes = append(tx.changes, change{Path: path, Stage: stage, Scope: digestWithPermissions, NewDigest: digest})
+	return nil
 }
 
 func (tx *transaction) stageInitFile(path string, data []byte, previous *fileVersion) error {
@@ -176,10 +212,10 @@ func discoverSkills(dir string) []string {
 	return skills
 }
 
-func renderInitConfig(cfg config, discovered []string) ([]byte, error) {
+func renderInitConfig(cfg config, discovered []string) (starterConfig, error) {
 	for _, skill := range discovered {
 		if !utf8.ValidString(skill) {
-			return nil, fmt.Errorf("skill directory name must be UTF-8: %q", skill)
+			return starterConfig{}, fmt.Errorf("skill directory name must be UTF-8: %q", skill)
 		}
 	}
 	if len(cfg.Targets) == 1 {
@@ -189,31 +225,33 @@ func renderInitConfig(cfg config, discovered []string) ([]byte, error) {
 	var b bytes.Buffer
 	encoder := toml.NewEncoder(&b)
 	if err := encoder.Encode(cfg); err != nil {
-		return nil, err
+		return starterConfig{}, err
 	}
-	b.WriteByte('\n')
+	fmt.Fprintf(&b, "\n# Optional files per role: %s/<role>/AGENTS.md, CLAUDE.md, instructions.md\n", stateDirectory)
+	roles := []string{"review", "implement"}
 	if len(discovered) > 0 {
-		b.WriteString("[roles.default]\n")
-		err := encoder.SetArraysMultiline(true).Encode(map[string][]string{"skills": discovered})
-		return b.Bytes(), err
+		roles = []string{"default"}
 	}
-	b.WriteString(`[roles.review]
-skills = []
-# instructions = "library/_shared/review.md"
-
-[roles.implement]
-skills = []
-# instructions = "library/_shared/implement.md"
-`)
-	return b.Bytes(), nil
+	for _, name := range roles {
+		fmt.Fprintf(&b, "\n[roles.%s]\n", name)
+		if err := encoder.SetArraysMultiline(true).Encode(map[string][]string{"skills": discovered}); err != nil {
+			return starterConfig{}, err
+		}
+	}
+	return starterConfig{content: b.Bytes(), roles: roles}, nil
 }
 
 func initGitignoreEntries(targets []string, claude bool) []string {
-	entries := make([]string, 0, len(targets)+3)
+	entries := make([]string, 0, len(targets)+len(runtimePaths)+3)
 	for _, target := range targets {
 		entries = append(entries, "/"+strings.TrimSuffix(filepath.ToSlash(target), "/")+"/")
 	}
-	entries = append(entries, "/"+stateDirectory+"/", "/"+overrideAgents)
+	// Reopen the directory ignored by older versions, then hide only runtime data.
+	entries = append(entries, "!/"+stateDirectory+"/")
+	for _, path := range runtimePaths {
+		entries = append(entries, "/"+path)
+	}
+	entries = append(entries, "/"+overrideAgents)
 	if claude {
 		entries = append(entries, "/"+claudeFilename)
 	}

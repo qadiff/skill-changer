@@ -78,17 +78,31 @@ skills = ["backend", { name = "frontend", mode = "copy" }]
 
 ### Choose instruction files per role
 
-Add this role to the example above. Run `skill-changer load review` to select the review files and `skill-changer load implement` to return to the shared files. A role can select instructions without any skills.
+Put optional files for each role declared in `skill-changer.toml` under `.skill-changer/<role>/` in the project root. `init` creates an empty directory for each starter role. Create directories for additional roles as needed.
+
+```text
+skill-changer.toml
+.skill-changer/
+  review/
+    AGENTS.md
+    CLAUDE.md
+  implement/
+    instructions.md
+```
+
+Add this role to the example above. Running `skill-changer load review` links the reviewer's `AGENTS.md` and adds `@.skill-changer/review/CLAUDE.md` to the project's `CLAUDE.md`. A role can select instructions without any skills.
 
 ```toml
 [roles.review]
-agents = { source = "review/AGENTS.md", mode = "link" }
-claude = { source = "review/CLAUDE.md", mode = "import" }
+claude = { mode = "import" }
 ```
 
-- Set either or both files. Each selection overrides the corresponding shared setting, including `agents_base` or `claude = true`. A role file without a mode uses `[defaults]`.
+- For each file, the role's explicit `source` takes priority, followed by the matching file in the role directory, then the shared setting. For example, `agents = { source = "review/AGENTS.md" }` selects a library file. Paths starting with `.skill-changer/` are relative to the project. Role files inherit their mode from `[defaults]`.
+- To supplement an existing `AGENTS.md`, put `instructions.md` in the role directory. `load` combines it with the common instructions in `AGENTS.override.md`. An explicit `instructions` path takes precedence.
 - You can combine roles that select different destinations. If roles disagree on the source or mode for the same destination, the command stops before installing anything.
 - Run `skill-changer roles --verbose` or `skill-changer roles --json` to inspect the files and modes each role selects on its own.
+
+Commit the source files in each role directory to share them across worktrees. If `load` manages the root `AGENTS.md`, add `/AGENTS.md` to `.gitignore`. If an older `.gitignore` excludes `/.skill-changer/`, use the [sample ignore rules](examples/quickstart/project/.gitignore) to exclude only runtime data. The names `state.json`, `load.lock`, `sync.json`, `pending` and `finished` are reserved for that data.
 
 ## Check a worktree
 
