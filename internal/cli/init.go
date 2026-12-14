@@ -145,15 +145,8 @@ func writeInitFiles(root *os.Root, starter starterConfig, previous *fileVersion,
 
 // Preserve existing directories and their contents, even with init --force.
 func (tx *transaction) stageInitDir(path string, mode os.FileMode) error {
-	info, err := inspectPath(tx.root, path)
-	if err != nil {
+	if exists, err := directoryExists(tx.root, path); err != nil || exists {
 		return err
-	}
-	if info != nil {
-		if !info.IsDir() {
-			return fmt.Errorf("expected a directory at %q", path)
-		}
-		return nil
 	}
 	stage := tx.stagePath()
 	if err := tx.root.Mkdir(stage, mode); err != nil {

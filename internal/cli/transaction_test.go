@@ -106,6 +106,8 @@ func TestRecoveryValidatesEntireJournalBeforeRollback(t *testing.T) {
 		{"reserved destination", lockFilename, ""},
 		{"outside staging", "skill.md", "new-1"},
 		{"backup as stage", "skill.md", pendingDirectory + "/old-0"},
+		{"empty stage number", "skill.md", pendingDirectory + "/new-"},
+		{"non-numeric stage", "skill.md", pendingDirectory + "/new-notes.md"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx := testTransaction(t)

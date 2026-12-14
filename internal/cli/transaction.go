@@ -206,9 +206,14 @@ func (tx *transaction) backupPath(index int) string {
 	return filepath.Join(tx.dir, fmt.Sprintf("old-%d", index))
 }
 
+func numberedEntry(name, prefix string) bool {
+	suffix, ok := strings.CutPrefix(name, prefix)
+	return ok && suffix != "" && strings.Trim(suffix, "0123456789") == ""
+}
+
 func (item change) validJournalPaths() bool {
 	if item.Stage != "" && (filepath.Dir(item.Stage) != filepath.FromSlash(pendingDirectory) ||
-		!strings.HasPrefix(filepath.Base(item.Stage), "new-")) {
+		!numberedEntry(filepath.Base(item.Stage), "new-")) {
 		return false
 	}
 	path := filepath.ToSlash(item.Path)
@@ -218,8 +223,7 @@ func (item change) validJournalPaths() bool {
 // A project may accidentally use a transaction directory as a role name.
 // Never remove its instructions during recovery, including on unload or sync.
 func checkTransactionDirectory(root *os.Root, dir string) error {
-	info, err := inspectPath(root, dir)
-	if err != nil || info == nil {
+	if exists, err := directoryExists(root, dir); err != nil || !exists {
 		return err
 	}
 	entries, err := fs.ReadDir(root.FS(), dir)
@@ -232,8 +236,7 @@ func checkTransactionDirectory(root *os.Root, dir string) error {
 		case "journal.json", "journal.tmp", "merge":
 			continue
 		}
-		prefix, suffix, ok := strings.Cut(name, "-")
-		if ok && (prefix == "old" || prefix == "new") && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
+		if numberedEntry(name, "old-") || numberedEntry(name, "new-") {
 			continue
 		}
 		return fmt.Errorf("%q is reserved for transactions, move %q before retrying", dir, filepath.Join(dir, name))

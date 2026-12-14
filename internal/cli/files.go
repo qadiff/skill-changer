@@ -25,6 +25,17 @@ func inspectPath(root *os.Root, path string) (fs.FileInfo, error) {
 	return inspectItemPath(root, path, false)
 }
 
+func directoryExists(root *os.Root, path string) (bool, error) {
+	info, err := inspectPath(root, path)
+	if err != nil || info == nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("expected a directory at %q", path)
+	}
+	return true, nil
+}
+
 func inspectItemPath(root *os.Root, path string, allowLeafLink bool) (fs.FileInfo, error) {
 	var resolved string
 	remaining := filepath.ToSlash(path)
