@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"fmt"
+	"os"
 )
 
 const modeImport = "import"
@@ -70,28 +71,42 @@ func checkMode(key, mode string) error {
 	return nil
 }
 
-func (cfg *config) resolveModes() error {
+func (cfg *config) resolveDefaults() (string, error) {
 	if err := checkMode("defaults.mode", cfg.Defaults.Mode); err != nil {
-		return err
+		return "", err
 	}
 	if cfg.Instructions.Agents != nil && cfg.AgentsBase != "" {
-		return fmt.Errorf("set either instructions.agents or agents_base, not both")
+		return "", fmt.Errorf("set either instructions.agents or agents_base, not both")
 	}
 	if cfg.Instructions.Claude != nil && cfg.Claude {
-		return fmt.Errorf("set either instructions.claude or claude = true, not both")
+		return "", fmt.Errorf("set either instructions.claude or claude = true, not both")
 	}
 	if err := cfg.Instructions.resolve("instructions", cfg.Defaults.Mode); err != nil {
+		return "", err
+	}
+	if cfg.LegacyMode == nil {
+		return cfg.Defaults.Mode, nil
+	}
+	return *cfg.LegacyMode, checkMode("skill_mode", *cfg.LegacyMode)
+}
+
+func (cfg *config) resolveRoles(root *os.Root) error {
+	skillMode, err := cfg.resolveDefaults()
+	if err != nil {
 		return err
 	}
-	skillMode := cfg.Defaults.Mode
-	if cfg.LegacyMode != nil {
-		if err := checkMode("skill_mode", *cfg.LegacyMode); err != nil {
-			return err
-		}
-		skillMode = *cfg.LegacyMode
+	hasDir, err := directoryExists(root, stateDirectory)
+	if err != nil {
+		return err
 	}
 	for _, name := range sortedKeys(cfg.Roles) {
 		r := cfg.Roles[name]
+		// A mode-only entry gets its source from the role directory.
+		if hasDir && validRoleDirectory(name) {
+			if err := r.discoverFiles(root, name); err != nil {
+				return err
+			}
+		}
 		if err := r.resolve("roles."+name, cfg.Defaults.Mode); err != nil {
 			return err
 		}

@@ -16,47 +16,30 @@ func validRoleDirectory(name string) bool {
 	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) || isMetadataName(name) {
 		return false
 	}
+	name = strings.TrimRight(name, " .")
 	for _, path := range runtimePaths {
-		if strings.EqualFold(strings.TrimRight(name, " ."), filepath.Base(path)) {
+		if strings.EqualFold(name, filepath.Base(path)) {
 			return false
 		}
 	}
 	return true
 }
 
-// Only declared roles can supply files. A role name that isn't a single
-// directory name can still use explicit paths in the configuration.
-func (cfg *config) discoverRoleFiles(root *os.Root) error {
-	info, err := inspectPath(root, stateDirectory)
-	if err != nil || info == nil {
+func (r *role) discoverFiles(root *os.Root, name string) error {
+	dir := filepath.Join(stateDirectory, name)
+	var err error
+	r.Agents, err = discoverInstruction(root, dir, folderAgents, r.Agents)
+	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("expected a directory at %q", stateDirectory)
+	r.Claude, err = discoverInstruction(root, dir, claudeFilename, r.Claude)
+	if err != nil {
+		return err
 	}
-	for _, name := range sortedKeys(cfg.Roles) {
-		if !validRoleDirectory(name) {
-			continue
-		}
-		r := cfg.Roles[name]
-		dir := filepath.Join(stateDirectory, name)
-		r.Agents, err = discoverInstruction(root, dir, folderAgents, r.Agents)
-		if err != nil {
-			return err
-		}
-		r.Claude, err = discoverInstruction(root, dir, claudeFilename, r.Claude)
-		if err != nil {
-			return err
-		}
-		if r.Instructions == "" {
-			r.Instructions, err = roleFilePath(root, dir, roleInstructions)
-			if err != nil {
-				return err
-			}
-		}
-		cfg.Roles[name] = r
+	if r.Instructions == "" {
+		r.Instructions, err = roleFilePath(root, dir, roleInstructions)
 	}
-	return nil
+	return err
 }
 
 func discoverInstruction(root *os.Root, dir, name string, file *instructionFile) (*instructionFile, error) {
@@ -108,20 +91,4 @@ func (m *instructionMerge) roleSource(path string) (instructionSource, error) {
 	absolute := filepath.Join(m.root.Name(), local)
 	text, err := m.readInstructionMarkdown(absolute, info)
 	return instructionSource{path: absolute, text: text}, err
-}
-
-func (cfg config) needsLibrary(names []string) bool {
-	if len(cfg.Settings) > 0 {
-		return true
-	}
-	files := cfg.Instructions
-	for _, name := range names {
-		r := cfg.Roles[name]
-		if len(r.skills) > 0 {
-			return true
-		}
-		files = r.withDefaults(files)
-	}
-	return (files.Agents != nil && !isRolePath(files.Agents.Source)) ||
-		(files.Claude != nil && !isRolePath(files.Claude.Source))
 }

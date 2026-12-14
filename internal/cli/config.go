@@ -65,53 +65,46 @@ func decodeConfig(root *os.Root) (config, error) {
 	default:
 		cfg.Targets = []string{".skill"}
 	}
-	if err := cfg.discoverRoleFiles(root); err != nil {
-		return config{}, err
-	}
-	if err := cfg.resolveModes(); err != nil {
+	if err := cfg.resolveRoles(root); err != nil {
 		return config{}, fmt.Errorf("%s: %w", configFilename, err)
 	}
 	return cfg, nil
 }
 
-func readConfig(root *os.Root, requested []string) (config, error) {
-	cfg, err := decodeConfig(root)
-	if err != nil {
-		return config{}, err
-	}
+func (cfg *config) resolveTargets(root string) error {
 	for i, raw := range cfg.Targets {
 		target := filepath.Clean(filepath.FromSlash(raw))
 		if !validOutputPath(target) {
-			return config{}, fmt.Errorf("target must be a directory inside the worktree: %q", target)
+			return fmt.Errorf("target must be a directory inside the worktree: %q", target)
 		}
 		cfg.Targets[i] = target
 	}
-	if a, b, overlap := overlappingTargetPair(root.Name(), cfg.Targets); overlap {
-		return config{}, fmt.Errorf("targets %q and %q overlap", a, b)
+	if a, b, overlap := overlappingTargetPair(root, cfg.Targets); overlap {
+		return fmt.Errorf("targets %q and %q overlap", a, b)
 	}
-	// An instruction-only project can start with just .skill-changer, before sync.
-	if !cfg.needsLibrary(requested) {
-		return cfg, nil
-	}
+	return nil
+}
+
+func (cfg *config) resolveLibrary(root string) error {
 	if cfg.Source == "" {
-		return config{}, errors.New("source is required in skill-changer.toml")
+		return errors.New("source is required in skill-changer.toml")
 	}
-	source, err := resolveInput(root.Name(), cfg.Source)
+	source, err := resolveInput(root, cfg.Source)
 	if err != nil {
-		return config{}, fmt.Errorf("source: %w", err)
+		return fmt.Errorf("source: %w", err)
 	}
 	info, err := os.Stat(source)
 	if err != nil {
-		return config{}, err
+		return err
 	}
 	if !info.IsDir() {
-		return config{}, fmt.Errorf("source is not a directory: %q", source)
+		return fmt.Errorf("source is not a directory: %q", source)
 	}
-	if err := validateSourceLocation(root.Name(), source, cfg.Targets); err != nil {
-		return config{}, err
+	if err := validateSourceLocation(root, source, cfg.Targets); err != nil {
+		return err
 	}
 	cfg.Source = source
-	return cfg, nil
+	return nil
 }
 
 // Resolve the existing ancestor before checking for overlap. Both init and

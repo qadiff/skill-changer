@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -45,8 +44,8 @@ func TestSelectionKeepsSharedDefaults(t *testing.T) {
 		{[]string{"writer", "codex"}, combined},
 		{[]string{"review"}, shared},
 	} {
-		got, err := cfg.selectRoles(tc.roles)
-		if err != nil || !reflect.DeepEqual(got.files, tc.want) {
+		got, err := cfg.selectInstructions(tc.roles)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("select %v: unexpected instruction files, error %v", tc.roles, err)
 		}
 	}
@@ -133,10 +132,7 @@ func TestListRoleInstructionFiles(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, configFilename, roleFiles)
 	assertIncludes(t, command(t, root, "roles", "--verbose"), "AGENTS.md = audit/AGENTS.md (copy)", "CLAUDE.md = audit/CLAUDE.md (import)", "review.md")
-	var roles []roleInfo
-	if err := json.Unmarshal([]byte(command(t, root, "roles", "--json")), &roles); err != nil {
-		t.Fatal(err)
-	}
+	roles := decodeRows[roleInfo](t, command(t, root, "roles", "--json"))
 	want := instructionConfig{
 		Agents: &instructionFile{Source: "./audit/AGENTS.md", Mode: "copy"},
 		Claude: &instructionFile{Source: "_shared/Claude rules.md", Mode: "import"},

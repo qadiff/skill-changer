@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -12,8 +13,20 @@ type roleSelection struct {
 	files  instructionConfig
 }
 
-func (cfg config) selectRoles(requested []string) (roleSelection, error) {
-	var result roleSelection
+func (cfg *config) prepareLoad(root string, requested []string) (roleSelection, error) {
+	if err := cfg.resolveTargets(root); err != nil {
+		return roleSelection{}, err
+	}
+	files, conflict := cfg.selectInstructions(requested)
+	// Local instructions can be loaded before the first library sync.
+	hasSkills := slices.ContainsFunc(requested, func(name string) bool { return len(cfg.Roles[name].skills) > 0 })
+	if hasSkills || len(cfg.Settings) > 0 || files.Agents.usesLibrary() || files.Claude.usesLibrary() {
+		if err := cfg.resolveLibrary(root); err != nil {
+			return roleSelection{}, err
+		}
+	}
+
+	result := roleSelection{files: files}
 	seen := make(map[string]bool)
 	skills := make(selectedSkills)
 	for _, name := range requested {
@@ -33,23 +46,29 @@ func (cfg config) selectRoles(requested []string) (roleSelection, error) {
 		}
 	}
 	// Keep skill and role validation ahead of instruction conflicts.
-	var agents, claude instructionChoice
-	for _, name := range result.names {
-		r := cfg.Roles[name]
-		if err := agents.choose(folderAgents, name, r.Agents); err != nil {
-			return roleSelection{}, err
-		}
-		if err := claude.choose(claudeFilename, name, r.Claude); err != nil {
-			return roleSelection{}, err
-		}
+	if conflict != nil {
+		return roleSelection{}, conflict
 	}
-	// Defaults never conflict with a role. Apply them after combining explicit choices.
-	result.files = instructionConfig{Agents: agents.file, Claude: claude.file}.withDefaults(cfg.Instructions)
 	result.skills = make(itemSources, len(skills))
 	for _, skill := range skills {
 		result.skills[skill.name] = skill.itemSource
 	}
 	return result, nil
+}
+
+func (cfg config) selectInstructions(names []string) (instructionConfig, error) {
+	var agents, claude instructionChoice
+	for _, name := range names {
+		r := cfg.Roles[name]
+		if err := agents.choose(folderAgents, name, r.Agents); err != nil {
+			return instructionConfig{}, err
+		}
+		if err := claude.choose(claudeFilename, name, r.Claude); err != nil {
+			return instructionConfig{}, err
+		}
+	}
+	// Defaults never conflict with a role. Apply them after combining explicit choices.
+	return instructionConfig{Agents: agents.file, Claude: claude.file}.withDefaults(cfg.Instructions), nil
 }
 
 type instructionChoice struct {
@@ -77,7 +96,7 @@ type selectedSkill struct {
 	path string
 }
 
-func (skills selectedSkills) add(cfg config, role string, spec skillSpec) error {
+func (skills selectedSkills) add(cfg *config, role string, spec skillSpec) error {
 	path := filepath.Clean(filepath.FromSlash(spec.name))
 	base := filepath.Base(path)
 	key := strings.ToLower(base)

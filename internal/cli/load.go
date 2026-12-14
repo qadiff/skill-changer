@@ -91,11 +91,11 @@ func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
 	var cfg config
 	var selected roleSelection
 	if len(requested) > 0 {
-		cfg, err = readConfig(root, requested)
+		cfg, err = decodeConfig(root)
 		if err != nil {
 			return err
 		}
-		selected, err = cfg.selectRoles(requested)
+		selected, err = cfg.prepareLoad(root.Name(), requested)
 		if err != nil {
 			return err
 		}

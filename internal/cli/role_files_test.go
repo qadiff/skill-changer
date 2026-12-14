@@ -9,15 +9,16 @@ import (
 func TestInitRoleDirectories(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		skill string
 		roles []string
 	}{
-		{"starter", []string{"review", "implement"}},
-		{"discovered", []string{"default"}},
+		{"starter", "", []string{"review", "implement"}},
+		{"discovered", "library/backend/SKILL.md", []string{"default"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			if tc.name == "discovered" {
-				writeTestFile(t, root, "library/backend/SKILL.md", "Backend\n")
+			if tc.skill != "" {
+				writeTestFile(t, root, tc.skill, "Backend\n")
 			}
 			args := []string{"init", "--mode", "copy", "--gitignore"}
 			command(t, root, args...)
@@ -39,7 +40,8 @@ func TestInitRoleDirectories(t *testing.T) {
 	}
 }
 
-func TestRoleDirectoryWithoutSkillLibrary(t *testing.T) {
+func localRoleProject(t *testing.T) string {
+	t.Helper()
 	root := t.TempDir()
 	writeTestFile(t, root, configFilename, `[defaults]
 mode = "copy"
@@ -52,11 +54,25 @@ claude = { mode = "import" }
 	writeTestFile(t, root, ".skill-changer/review/CLAUDE.md", "Claude review\n")
 	writeTestFile(t, root, ".skill-changer/implement/AGENTS.md", "Implement\n")
 	writeTestFile(t, root, ".skill-changer/implement/instructions.md", "Extra rules\n")
-	writeTestFile(t, root, claudeFilename, "Personal")
+	return root
+}
+
+func TestListLocalRoleFiles(t *testing.T) {
+	root := localRoleProject(t)
+	writeTestFile(t, root, ".skill-changer/undeclared/AGENTS.md", "Ignored\n")
 	before := treeSnapshot(t, root)
-	files := treeSnapshot(t, filepath.Join(root, stateDirectory, "review"))
-	assertIncludes(t, command(t, root, "roles", "--verbose"), ".skill-changer/review/AGENTS.md (copy)", ".skill-changer/review/CLAUDE.md (import)", ".skill-changer/implement/instructions.md")
+	verbose := command(t, root, "roles", "--verbose")
+	assertIncludes(t, verbose, ".skill-changer/review/AGENTS.md (copy)",
+		".skill-changer/review/CLAUDE.md (import)", ".skill-changer/implement/instructions.md")
+	assertExcludes(t, verbose, "undeclared")
 	requireTreeUnchanged(t, root, before)
+}
+
+func TestRoleDirectoryWithoutSkillLibrary(t *testing.T) {
+	root := localRoleProject(t)
+	writeTestFile(t, root, claudeFilename, "Personal")
+	writeTestFile(t, root, lockFilename, "")
+	before := treeSnapshot(t, root)
 	command(t, root, "load", "review")
 	requireContents(t, root, folderAgents, "Review\n")
 	requireContents(t, root, claudeFilename, "Personal\n"+expectedImport("@.skill-changer/review/CLAUDE.md", "\n"))
@@ -71,8 +87,7 @@ claude = { mode = "import" }
 	absent(t, root, folderAgents)
 	absent(t, root, overrideAgents)
 	command(t, root, "unload")
-	requireTreeUnchanged(t, filepath.Join(root, stateDirectory, "review"), files)
-	requireContents(t, root, ".skill-changer/implement/instructions.md", "Extra rules\n")
+	requireTreeUnchanged(t, root, before)
 }
 
 func TestRoleDirectoryPrecedence(t *testing.T) {
@@ -130,13 +145,35 @@ func TestProtectRoleDirectories(t *testing.T) {
 }
 
 func TestRoleDirectoryRejectsSymlinks(t *testing.T) {
-	root, outside := t.TempDir(), t.TempDir()
-	writeTestFile(t, root, configFilename, "[roles.review]\n")
-	writeTestFile(t, outside, "review/AGENTS.md", "Outside\n")
-	symlinkTest(t, outside, filepath.Join(root, stateDirectory))
-	requireUnchangedAfterError(t, root, "symbolic link", "load", "review")
-	requireUnchangedAfterError(t, root, "symbolic link", "init", "--force", "--gitignore")
-	absent(t, outside, "implement")
+	for _, dir := range []string{".skill-changer", ".skill-changer/review"} {
+		t.Run(dir, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			writeTestFile(t, root, configFilename, "[roles.review]\n")
+			writeTestFile(t, outside, "AGENTS.md", "Outside\n")
+			writeTestFile(t, outside, "review/AGENTS.md", "Outside\n")
+			link := filepath.Join(root, dir)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			symlinkTest(t, outside, link)
+			before := treeSnapshot(t, outside)
+			requireUnchangedAfterError(t, root, "symbolic link", "load", "review")
+			requireUnchangedAfterError(t, root, "symbolic link", "init", "--force", "--gitignore")
+			requireTreeUnchanged(t, outside, before)
+		})
+	}
+}
+
+func TestRoleInstructionsRequireRegularFiles(t *testing.T) {
+	for _, file := range []string{"AGENTS.md", "CLAUDE.md", "instructions.md"} {
+		t.Run(file, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, configFilename, "[roles.review]\n")
+			writeTestFile(t, root, ".skill-changer/review/"+file+"/notes.md", "Notes\n")
+			requireUnchangedAfterError(t, root, "regular instruction file", "roles", "--json")
+			requireUnchangedAfterError(t, root, "regular instruction file", "load", "review")
+		})
+	}
 }
 
 func TestRoleFilesSurviveRecoveryInReservedDirectories(t *testing.T) {
@@ -164,9 +201,10 @@ func TestRoleSourcesRejectRuntimePaths(t *testing.T) {
 }
 
 func TestInitMakesRoleFilesTrackableWithLegacyGitignore(t *testing.T) {
-	root := gitTestProject(t)
+	root := t.TempDir()
+	initTestGitRepo(t, root)
 	writeTestFile(t, root, ".gitignore", "/.skill-changer/\n")
-	command(t, root, "init", "--force", "--gitignore")
+	command(t, root, "init", "--gitignore")
 	writeTestFile(t, root, ".skill-changer/review/AGENTS.md", "Review\n")
 	for _, path := range []string{stateFilename, lockFilename, syncFilename, journalFilename, finishedDirectory + "/old-0"} {
 		writeTestFile(t, root, path, "runtime\n")
@@ -174,4 +212,31 @@ func TestInitMakesRoleFilesTrackableWithLegacyGitignore(t *testing.T) {
 	if got := gitTest(t, root, "ls-files", "--others", "--exclude-standard", "--", stateDirectory); got != ".skill-changer/review/AGENTS.md\n" {
 		t.Fatalf("expected only the role file to be visible to Git, got %q", got)
 	}
+}
+
+func TestOnlySelectedFilesRequireLibrary(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, configFilename, `
+[defaults]
+mode = "copy"
+[instructions.agents]
+source = "common/AGENTS.md"
+[instructions.claude]
+source = "common/CLAUDE.md"
+[roles.codex]
+[roles.writer]
+[roles.backend]
+skills = ["backend"]
+`)
+	writeTestFile(t, root, ".skill-changer/codex/AGENTS.md", "Codex\n")
+	writeTestFile(t, root, ".skill-changer/writer/CLAUDE.md", "Claude\n")
+	for _, roles := range [][]string{{"codex", "writer"}, {"writer", "codex", "writer"}} {
+		command(t, root, append([]string{"load"}, roles...)...)
+		requireContents(t, root, folderAgents, "Codex\n")
+		requireContents(t, root, claudeFilename, "Claude\n")
+	}
+	// One unoverridden shared source or one selected skill still needs a library.
+	requireUnchangedAfterError(t, root, "source is required", "load", "codex")
+	requireUnchangedAfterError(t, root, "source is required", "load", "writer")
+	requireUnchangedAfterError(t, root, "source is required", "load", "codex", "writer", "backend")
 }

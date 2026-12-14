@@ -107,14 +107,19 @@ func TestConcurrentWorktreeCreationDoesNotMixRoles(t *testing.T) {
 	assertExcludes(t, implementation, "Report review findings.")
 }
 
-func gitTestProject(t *testing.T) string {
+func initTestGitRepo(t *testing.T, root string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("Git is required for the worktree integration test")
 	}
-	root := testProject(t)
 	gitTest(t, root, "init", "--quiet", "-b", "main")
 	gitTest(t, root, "config", "--local", "core.hooksPath", filepath.Join(root, ".git", "hooks"))
+}
+
+func gitTestProject(t *testing.T) string {
+	t.Helper()
+	root := testProject(t)
+	initTestGitRepo(t, root)
 	gitTest(t, root, "add", ".")
 	gitTest(t, root, "-c", "user.name=Skill Changer", "-c", "user.email=skill@example.invalid",
 		"-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial")

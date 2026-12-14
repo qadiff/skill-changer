@@ -1,12 +1,16 @@
 package cli
 
+func (file *instructionFile) usesLibrary() bool {
+	return file != nil && !isRolePath(file.Source)
+}
+
 // Role files live in the worktree. Other sources keep their library-relative meaning.
 func (m *instructionMerge) instructionFile(library string, file *instructionFile) (itemSource, string, error) {
 	if file == nil {
 		return itemSource{}, "", nil
 	}
-	if isRolePath(file.Source) {
-		input, err := m.source(file.Source, false)
+	if !file.usesLibrary() {
+		input, err := m.roleSource(file.Source)
 		return itemSource{input.path, file.Mode}, input.text, err
 	}
 	path, err := libraryPath(library, file.Source)
