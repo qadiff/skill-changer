@@ -256,10 +256,7 @@ func TestRecoveryRestoresManagedSkillLinks(t *testing.T) {
 	command(t, root, "load", "review")
 	before := treeSnapshot(t, root)
 	tx := openTestTransaction(t, root)
-	old, err := readState(tx.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := readTestState(t, tx.root)
 	items := itemSources{"implement": {filepath.Join(tx.root.Name(), "library", "implement"), skillModeLink}}
 	placement := tx.planner(digestWithPermissions)
 	if _, _, err := placement.prepare(old.managedTargets(), []string{".skill"}, items); err != nil {
@@ -269,10 +266,7 @@ func TestRecoveryRestoresManagedSkillLinks(t *testing.T) {
 	absent(t, root, ".skill/code-review")
 	requireContents(t, root, ".skill/implement/SKILL.md", "Implement skill\n")
 
-	if err := recoverTransaction(tx.root); err != nil {
-		t.Fatal(err)
-	}
-	requireTreeUnchanged(t, root, before)
+	requireRecoveredTree(t, tx, before)
 }
 
 func TestRecoveryRejectsSymlinkInDestinationPath(t *testing.T) {
@@ -328,6 +322,26 @@ func interruptAfterBackup(t *testing.T, tx *transaction) {
 }
 
 // Leave the journal in place to simulate an interruption before commit finishes.
+func requireSingleStagedFile(t *testing.T, tx *transaction, want string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(tx.root.Name(), tx.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected only one staged item, got %v", entries)
+	}
+	requireContents(t, tx.root.Name(), filepath.Join(tx.dir, entries[0].Name()), want)
+}
+
+func requireRecoveredTree(t *testing.T, tx *transaction, before map[string]treeEntry) {
+	t.Helper()
+	if err := recoverTransaction(tx.root); err != nil {
+		t.Fatal(err)
+	}
+	requireTreeUnchanged(t, tx.root.Name(), before)
+}
+
 func installTestChanges(t *testing.T, tx *transaction, count int) {
 	t.Helper()
 	if err := tx.publishJournal(); err != nil {

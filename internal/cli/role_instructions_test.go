@@ -27,26 +27,48 @@ func roleFileProject(t *testing.T, config string) string {
 	return root
 }
 
+func TestSelectionKeepsSharedDefaults(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, configFilename, roleFiles)
+	cfg, err := decodeConfig(openTestRoot(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reuse a decoded configuration across selections, including reversed roles.
+	shared := cfg.Instructions
+	combined := instructionConfig{Agents: cfg.Roles["codex"].Agents, Claude: cfg.Roles["writer"].Claude}
+	for _, tc := range []struct {
+		roles []string
+		want  instructionConfig
+	}{
+		{[]string{"codex", "writer"}, combined},
+		{[]string{"writer", "codex"}, combined},
+		{[]string{"review"}, shared},
+	} {
+		got, err := cfg.selectRoles(tc.roles)
+		if err != nil || !reflect.DeepEqual(got.files, tc.want) {
+			t.Fatalf("select %v: unexpected instruction files, error %v", tc.roles, err)
+		}
+	}
+}
+
 func TestRoleInstructionSelection(t *testing.T) {
 	root := roleFileProject(t, roleFiles)
-	for _, tc := range []struct {
-		roles          []string
-		agents, claude string
-	}{
-		{[]string{"review"}, "Shared rules\r\n", importBlock(`@library/_shared/Claude\ rules.md`, "\n")},
-		{[]string{"audit", "codex"}, "Audit for Codex\n", importBlock("@library/audit/CLAUDE.md", "\n")},
-		{[]string{"review", "codex"}, "Audit for Codex\n", importBlock(`@library/_shared/Claude\ rules.md`, "\n")},
-		{[]string{"writer", "review"}, "Shared rules\r\n", "Audit for Claude\n"},
-		{[]string{"codex", "writer"}, "Audit for Codex\n", "Audit for Claude\n"},
-		{[]string{"writer", "codex"}, "Audit for Codex\n", "Audit for Claude\n"},
-		{[]string{"review"}, "Shared rules\r\n", importBlock(`@library/_shared/Claude\ rules.md`, "\n")},
-	} {
-		command(t, root, append([]string{"load"}, tc.roles...)...)
-		requireContents(t, root, folderAgents, tc.agents)
-		requireContents(t, root, claudeFilename, tc.claude)
+	shared := expectedImport(`@library/_shared/Claude\ rules.md`, "\n")
+	check := func(agents, claude string, roles ...string) {
+		t.Helper()
+		command(t, root, append([]string{"load"}, roles...)...)
+		requireContents(t, root, folderAgents, agents)
+		requireContents(t, root, claudeFilename, claude)
 		absent(t, root, overrideAgents)
-		requireVerification(t, verifyStatusJSON(t, root, false)[0])
+		requireStatusVerification(t, root)
 	}
+	check("Shared rules\r\n", shared, "review")
+	check("Audit for Codex\n", expectedImport("@library/audit/CLAUDE.md", "\n"), "audit", "codex")
+	check("Audit for Codex\n", shared, "review", "codex")
+	check("Shared rules\r\n", "Audit for Claude\n", "writer", "review")
+	check("Audit for Codex\n", "Audit for Claude\n", "codex", "writer")
+	check("Shared rules\r\n", shared, "review")
 	command(t, root, "unload")
 	absent(t, root, folderAgents)
 	absent(t, root, claudeFilename)
@@ -100,7 +122,7 @@ func TestRoleImportsPreservePersonalNotes(t *testing.T) {
 	root := roleFileProject(t, roleFiles)
 	writeTestFile(t, root, claudeFilename, "Notes")
 	command(t, root, "load", "audit")
-	requireContents(t, root, claudeFilename, "Notes\n"+importBlock("@library/audit/CLAUDE.md", "\n"))
+	requireContents(t, root, claudeFilename, "Notes\n"+expectedImport("@library/audit/CLAUDE.md", "\n"))
 	requireUnchangedAfterError(t, root, "personal instructions", "load", "writer")
 	command(t, root, "load", "review")
 	command(t, root, "unload")

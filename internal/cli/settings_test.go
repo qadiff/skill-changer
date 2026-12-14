@@ -212,10 +212,10 @@ enabled = false # keep array item
 		t.Run(tc.name, func(t *testing.T) {
 			root := testSettingsProject(t, path, tc.defaults)
 			writeTestFile(t, root, path, tc.existing)
-			command(t, root, "load", "review")
-			requireContents(t, root, path, tc.want)
-			command(t, root, "load", "review")
-			requireContents(t, root, path, tc.want)
+			for range 2 {
+				command(t, root, "load", "review")
+				requireContents(t, root, path, tc.want)
+			}
 		})
 	}
 }
@@ -265,7 +265,7 @@ func TestLoadRejectsSettingsUpdateToAnInstructionSource(t *testing.T) {
 	const existing = "{\"existing\":true}\n"
 	writeTestFile(t, root, ".mcp.json", existing)
 	writeTestFile(t, root, "defaults", `{"additional":true}`)
-	cfg := strings.Replace(testConfig, `"instructions/implement.md"`, `".mcp.json"`, 1)
+	cfg := replaceSetting(t, testConfig, `"instructions/implement.md"`, `".mcp.json"`)
 	writeTestFile(t, root, configFilename, cfg+"\n[settings]\n'.mcp.json' = 'defaults'\n")
 	requireUnchangedAfterError(t, root, `settings destination ".mcp.json" overlaps instruction source`, "load", "implement")
 
@@ -279,7 +279,7 @@ func TestLoadUpdatesSettingsBesideSharedInstructions(t *testing.T) {
 	root := testProject(t)
 	writeTestFile(t, root, ".codex/guidance.md", "Shared Codex guidance.\n")
 	writeTestFile(t, root, "defaults", "enabled = true\n")
-	cfg := strings.Replace(testConfig, `"instructions/common.md"`, `".codex"`, 1)
+	cfg := replaceSetting(t, testConfig, `"instructions/common.md"`, `".codex"`)
 	writeTestFile(t, root, configFilename, cfg+"\n[settings]\n'.codex/config.toml' = 'defaults'\n")
 
 	command(t, root, "load", "review")

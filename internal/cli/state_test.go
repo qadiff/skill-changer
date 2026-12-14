@@ -181,12 +181,18 @@ func TestStatusRejectsInvalidManagedState(t *testing.T) {
 		{"nested item", `"target":".skill","skills":{"folder/skill":"digest"}`, "invalid managed skill path"},
 		{"case alias", `"target":".skill","skills":{"Skill":"digest","skill":"digest"}`, "invalid managed skill path"},
 		{"invalid item in a second target", `"targets":{".a":{},".b":{"folder/skill":"digest"}}`, "invalid managed skill path"},
+		{"unrecognized instruction file", `"instructions":{"files":{"README.md":"digest"}}`, "invalid skill-changer state"},
+		{"empty instruction digest", `"instructions":{"files":{"AGENTS.md":""}}`, "invalid skill-changer state"},
+		{"competing Claude owners", `"instructions":{"files":{"CLAUDE.md":"digest"},"claude":{}}`, "invalid skill-changer state"},
+		{"multiline Claude import", `"instructions":{"claude":{"line":"@a\n@b"}}`, "invalid skill-changer state"},
 		{"nested targets", `"targets":{".a":{},".a/skills":{}}`, "invalid skill-changer state"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := testProject(t)
 			writeTestFile(t, root, stateFilename, `{"version":1,`+tc.state+`}`)
+			writeTestFile(t, root, lockFilename, "")
 			requireUnchangedAfterError(t, root, tc.message, "status")
+			requireUnchangedAfterError(t, root, tc.message, "unload")
 		})
 	}
 }

@@ -50,21 +50,21 @@ skills = ["code-review"]
 		requireContents(t, root, target+"/code-review/SKILL.md", "Updated\n")
 		requireContents(t, root, target+"/backend/SKILL.md", "Backend skill\n")
 	}
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	requireUnchangedAfterError(t, root, "conflicting modes", "load", "review", "other")
 	command(t, root, "unload")
 }
 
 func TestInstructionFilesAndRoleComposition(t *testing.T) {
 	requireSymlinks(t)
-	root := instructionProject(t, strings.Replace(fileConfig, "copy", "link", 1))
+	root := instructionProject(t, replaceSetting(t, fileConfig, `mode = "copy"`, `mode = "link"`))
 	command(t, root, "load", "review")
 	absent(t, root, overrideAgents)
 	writeTestFile(t, root, folderAgents, "Live rules\n")
 	requireContents(t, root, "library/_shared/AGENTS.md", "Live rules\n")
 	command(t, root, "load", "extra")
 	assertIncludes(t, readTestFile(t, root, overrideAgents), "Live rules", "Review rules")
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	writeTestFile(t, root, configFilename, fileConfig)
 	command(t, root, "load", "review")
 	absent(t, root, overrideAgents)
@@ -85,50 +85,63 @@ func TestCustomClaudeImport(t *testing.T) {
 	writeTestFile(t, root, claudeFilename, personal)
 	for range 2 {
 		command(t, root, "load", "review")
-		requireContents(t, root, claudeFilename, personal+"\r\n"+importBlock(`@library/_shared/Claude\ rules.md`, "\r\n"))
+		requireContents(t, root, claudeFilename, personal+"\r\n"+expectedImport(`@library/_shared/Claude\ rules.md`, "\r\n"))
 	}
-	writeTestFile(t, root, configFilename, strings.Replace(fileConfig, "Claude rules.md", "AGENTS.md", 1))
+	writeTestFile(t, root, configFilename, replaceSetting(t, fileConfig, "Claude rules.md", "AGENTS.md"))
 	command(t, root, "load", "review")
-	expected := personal + "\r\n" + importBlock("@library/_shared/AGENTS.md", "\r\n")
+	expected := personal + "\r\n" + expectedImport("@library/_shared/AGENTS.md", "\r\n")
 	requireContents(t, root, claudeFilename, expected)
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	writeTestFile(t, root, claudeFilename, strings.Replace(expected, "@library", "@other", 1))
-	requireVerification(t, verifyStatusJSON(t, root, true)[0], verificationIssue{Path: claudeFilename, Kind: "invalid_claude_import", Severity: "error"})
+	requireStatusVerification(t, root, verificationIssue{Path: claudeFilename, Kind: "invalid_claude_import", Severity: "error"})
 	requireUnchangedAfterError(t, root, "malformed", "unload")
 	writeTestFile(t, root, claudeFilename, expected)
-	writeTestFile(t, root, configFilename, strings.Replace(fileConfig, "import", "copy", 1))
+	writeTestFile(t, root, configFilename, configWithClaudeMode(t, "copy"))
 	requireUnchangedAfterError(t, root, "personal instructions", "load", "review")
 	command(t, root, "unload")
 	requireContents(t, root, claudeFilename, personal)
 }
 
+func configWithClaudeMode(t *testing.T, mode string) string {
+	t.Helper()
+	return replaceSetting(t, fileConfig, `mode = "import"`, `mode = "`+mode+`"`)
+}
+
 func TestClaudeSwitchWholeFileAndImport(t *testing.T) {
-	requireSymlinks(t)
-	root := instructionProject(t, fileConfig)
-	for _, mode := range []string{"import", "link", "copy", "import", "copy", "link", "import"} {
-		writeTestFile(t, root, configFilename, strings.Replace(fileConfig, "import", mode, 1))
-		command(t, root, "load", "review")
-		info, err := os.Lstat(filepath.Join(root, claudeFilename))
-		if err != nil || (info.Mode()&os.ModeSymlink != 0) != (mode == "link") {
-			t.Fatalf("mode %q: %v, %v", mode, info, err)
+	modes := []string{"copy", "import", "link"}
+	for _, from := range modes {
+		for _, to := range modes {
+			t.Run(from+" to "+to, func(t *testing.T) {
+				if from == "link" || to == "link" {
+					requireSymlinks(t)
+				}
+				root := instructionProject(t, configWithClaudeMode(t, from))
+				command(t, root, "load", "review")
+				writeTestFile(t, root, configFilename, configWithClaudeMode(t, to))
+				command(t, root, "load", "review")
+				info, err := os.Lstat(filepath.Join(root, claudeFilename))
+				if err != nil || (info.Mode()&os.ModeSymlink != 0) != (to == "link") {
+					t.Fatalf("unexpected CLAUDE.md mode: %v, %v", info, err)
+				}
+				want := "Claude rules\n"
+				if to == "import" {
+					want = expectedImport(`@library/_shared/Claude\ rules.md`, "\n")
+				}
+				requireContents(t, root, claudeFilename, want)
+				requireStatusVerification(t, root)
+				command(t, root, "unload")
+				absent(t, root, claudeFilename)
+				requireContents(t, root, "library/_shared/Claude rules.md", "Claude rules\n")
+			})
 		}
-		if mode == modeImport {
-			assertIncludes(t, readTestFile(t, root, claudeFilename), `@library/_shared/Claude\ rules.md`)
-		} else {
-			requireContents(t, root, claudeFilename, "Claude rules\n")
-		}
-		requireVerification(t, verifyStatusJSON(t, root, false)[0])
 	}
-	command(t, root, "unload")
-	absent(t, root, claudeFilename)
-	requireContents(t, root, "library/_shared/Claude rules.md", "Claude rules\n")
 }
 
 func TestInstructionCopiesProtectLocalFiles(t *testing.T) {
 	for _, file := range []string{folderAgents, claudeFilename} {
 		t.Run(file, func(t *testing.T) {
-			root := instructionProject(t, strings.Replace(fileConfig, "import", "copy", 1))
-			command(t, root, "unload")
+			root := instructionProject(t, configWithClaudeMode(t, "copy"))
+			writeTestFile(t, root, lockFilename, "")
 			writeTestFile(t, root, file, "Personal\n")
 			requireUnchangedAfterError(t, root, "already in use", "load", "review")
 			if err := os.Remove(filepath.Join(root, file)); err != nil {
@@ -138,7 +151,7 @@ func TestInstructionCopiesProtectLocalFiles(t *testing.T) {
 			writeTestFile(t, root, file, "Personal\n")
 			requireUnchangedAfterError(t, root, "local changes", "load", "review")
 			requireUnchangedAfterError(t, root, "local changes", "unload")
-			requireVerification(t, verifyStatusJSON(t, root, true)[0], verificationIssue{Path: file, Kind: "changed_instructions", Severity: "error"})
+			requireStatusVerification(t, root, verificationIssue{Path: file, Kind: "changed_instructions", Severity: "error"})
 		})
 	}
 }
@@ -174,7 +187,7 @@ func TestVerifyMissingImportAndUnloadWithoutLibrary(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "library"), filepath.Join(root, "archive")); err != nil {
 		t.Fatal(err)
 	}
-	requireVerification(t, verifyStatusJSON(t, root, true)[0], verificationIssue{Path: claudeFilename, Kind: "broken_claude_import", Severity: "error"})
+	requireStatusVerification(t, root, verificationIssue{Path: claudeFilename, Kind: "broken_claude_import", Severity: "error"})
 	command(t, root, "unload")
 	absent(t, root, claudeFilename)
 	absent(t, root, folderAgents)
@@ -185,20 +198,40 @@ func TestRecoveryRestoresInstructionFiles(t *testing.T) {
 	command(t, root, "load", "review")
 	before := treeSnapshot(t, root)
 	tx := openTestTransaction(t, root)
-	state, err := readState(tx.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := readTestState(t, tx.root)
 	if _, err := prepareUnloadInstructions(tx, state.Instructions); err != nil {
 		t.Fatal(err)
 	}
 	installTestChanges(t, tx, len(tx.changes))
 	absent(t, root, folderAgents)
 	absent(t, root, claudeFilename)
-	if err := recoverTransaction(tx.root); err != nil {
-		t.Fatal(err)
+	requireRecoveredTree(t, tx, before)
+}
+
+func TestInterruptedClaudeImportRestoresWholeFile(t *testing.T) {
+	for _, mode := range []string{"copy", "link"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "link" {
+				requireSymlinks(t)
+			}
+			root := instructionProject(t, configWithClaudeMode(t, mode))
+			command(t, root, "load", "review")
+			before := treeSnapshot(t, root)
+			tx := openTestTransaction(t, root)
+			previous := readTestState(t, tx.root)
+			var next instructionState
+			const line = `@library/_shared/Claude\ rules.md`
+			input := itemSource{filepath.Join(tx.root.Name(), "library/_shared/Claude rules.md"), modeImport}
+			if err := next.placeClaude(tx, previous.Instructions, input, false); err != nil {
+				t.Fatal(err)
+			}
+			want := expectedImport(line, "\n")
+			requireSingleStagedFile(t, tx, want)
+			installTestChanges(t, tx, len(tx.changes))
+			requireContents(t, root, claudeFilename, want)
+			requireRecoveredTree(t, tx, before)
+		})
 	}
-	requireTreeUnchanged(t, root, before)
 }
 
 func TestDirectInstructionsRejectOverlappingPaths(t *testing.T) {
@@ -213,7 +246,7 @@ func TestDirectInstructionsRejectOverlappingPaths(t *testing.T) {
 
 func TestInstructionSourceMustStayInLibrary(t *testing.T) {
 	requireSymlinks(t)
-	root := instructionProject(t, strings.Replace(fileConfig, "AGENTS.md", "escape.md", 1))
+	root := instructionProject(t, replaceSetting(t, fileConfig, "AGENTS.md", "escape.md"))
 	symlinkTest(t, filepath.Join(root, "review.md"), filepath.Join(root, "library/_shared/escape.md"))
 	requireCommandError(t, root, "must stay within source", "load", "review")
 	absent(t, root, folderAgents)
@@ -238,7 +271,7 @@ instructions = "review.md"
 			assertIncludes(t, readTestFile(t, root, overrideAgents), "Shared rules", "Review rules")
 			requireContents(t, root, claudeFilename, claudeImportBlock)
 		}
-		requireVerification(t, verifyStatusJSON(t, root, false)[0])
+		requireStatusVerification(t, root)
 	}
 	command(t, root, "unload")
 	absent(t, root, claudeFilename)

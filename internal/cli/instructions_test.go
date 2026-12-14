@@ -169,10 +169,7 @@ func TestUnloadKeepsOverrideEditedBeforeStaging(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "review")
 	tx := openTestTransaction(t, root)
-	state, err := readState(tx.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := readTestState(t, tx.root)
 	override, err := readInstructionOverride(tx.root, state.Instructions.Sections)
 	if err != nil {
 		t.Fatal(err)
@@ -190,8 +187,8 @@ func TestUnloadKeepsOverrideEditedBeforeStaging(t *testing.T) {
 
 func TestLoadCombinesRuleDirectoryAndClaudeImport(t *testing.T) {
 	root := testProject(t)
-	cfg := strings.Replace(testConfig, `agents_base = "instructions/common.md"`, `agents_base = "rules"
-claude = true`, 1)
+	cfg := replaceSetting(t, testConfig, `agents_base = "instructions/common.md"`, `agents_base = "rules"
+claude = true`)
 	writeTestFile(t, root, configFilename, cfg)
 	writeTestFile(t, root, "rules/AGENTS.md", "Shared overview.\n")
 	writeTestFile(t, root, "rules/00-core.md", "Shared core.\n")
@@ -219,7 +216,7 @@ claude = true`, 1)
 	assertExcludes(t, readTestFile(t, root, overrideAgents), "Report review findings.")
 	requireContents(t, root, claudeFilename, claudeNotes+"\r\n"+claudeImportBlockCRLF)
 
-	writeTestFile(t, root, configFilename, strings.Replace(cfg, "claude = true", "claude = false", 1))
+	writeTestFile(t, root, configFilename, replaceSetting(t, cfg, "claude = true", "claude = false"))
 	command(t, root, "load", "implement")
 	requireContents(t, root, claudeFilename, claudeNotes)
 }
@@ -267,7 +264,7 @@ func TestLoadRejectsGeneratedClaudeFileAsInstructionSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := testProject(t)
-			cfg := "claude = true\n" + strings.Replace(testConfig, tc.source, claudeFilename, 1)
+			cfg := "claude = true\n" + replaceSetting(t, testConfig, tc.source, claudeFilename)
 			writeTestFile(t, root, configFilename, cfg)
 			writeTestFile(t, root, claudeFilename, "Local guidance.\n")
 

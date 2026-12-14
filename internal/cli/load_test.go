@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -45,7 +44,7 @@ func TestLoadLinksByDefaultAndMigratesBetweenModes(t *testing.T) {
 	if err := os.CopyFS(shared, os.DirFS(filepath.Join(root, "library"))); err != nil {
 		t.Fatal(err)
 	}
-	linkedConfig := strings.Replace(defaultTestConfig, `source = "library"`, fmt.Sprintf("source = %q", filepath.ToSlash(shared)), 1)
+	linkedConfig := replaceSetting(t, defaultTestConfig, `source = "library"`, fmt.Sprintf("source = %q", filepath.ToSlash(shared)))
 	writeTestFile(t, root, configFilename, linkedConfig)
 
 	command(t, root, "load", "review")
@@ -160,7 +159,7 @@ func TestLoadRejectsSkillSourceScheduledForUpdate(t *testing.T) {
 	command(t, root, "load", "review")
 	const original = "# Existing Claude instructions\n"
 	writeTestFile(t, root, claudeFilename, original)
-	cfg := strings.Replace(testConfig, `source = "library"`, `source = "."`, 1) + `
+	cfg := replaceSetting(t, testConfig, `source = "library"`, `source = "."`) + `
 [roles.copy]
 skills = ["CLAUDE.md"]
 `
@@ -188,7 +187,7 @@ func TestLoadReconcilesChangesToSkillTarget(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := testProjectWithConfig(t, fmt.Sprintf("target = %q\n%s", tc.previous, testConfig))
 			command(t, root, "load", "backend")
-			cfg := strings.Replace(testConfig, `source = "library"`, fmt.Sprintf("source = %q", tc.source), 1)
+			cfg := replaceSetting(t, testConfig, `source = "library"`, fmt.Sprintf("source = %q", tc.source))
 			writeTestFile(t, root, configFilename, fmt.Sprintf("target = %q\n%s", tc.target, cfg))
 
 			if tc.conflict {

@@ -11,9 +11,9 @@ import (
 
 func TestStatusVerifyCopiedSkills(t *testing.T) {
 	root := testProject(t)
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	command(t, root, "load", "review")
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 
 	writeTestFile(t, root, ".skill/backend/references/notes.md", "Local edit\n")
 	if err := os.Remove(filepath.Join(root, ".skill/review-checklist.md")); err != nil {
@@ -22,7 +22,7 @@ func TestStatusVerifyCopiedSkills(t *testing.T) {
 	writeTestFile(t, root, ".skill/unmanaged/SKILL.md", "Unmanaged\n")
 	writeTestFile(t, root, configFilename, "configuration changed after load")
 	before := treeSnapshot(t, root)
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: ".skill/backend", Kind: "changed_skill", Severity: "error"},
 		verificationIssue{Path: ".skill/review-checklist.md", Kind: "missing_skill", Severity: "error"})
 	requireTreeUnchanged(t, root, before)
@@ -36,7 +36,7 @@ func TestStatusVerifySkillPermissions(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "backend")
 	toggleGroupWrite(t, filepath.Join(root, ".skill/backend/SKILL.md"))
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: ".skill/backend", Kind: "changed_skill", Severity: "error"})
 }
 
@@ -46,22 +46,21 @@ func TestStatusVerifyChecksEachTarget(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(root, ".claude/skills/backend")); err != nil {
 		t.Fatal(err)
 	}
-	row := verifyStatusJSON(t, root, true)[0]
+	row := requireStatusVerification(t, root,
+		verificationIssue{Path: ".claude/skills/backend", Kind: "missing_skill", Severity: "error"})
 	if !slices.Equal(row.Skills, []string{"backend"}) {
 		t.Fatalf("unexpected skills %v", row.Skills)
 	}
-	requireVerification(t, row,
-		verificationIssue{Path: ".claude/skills/backend", Kind: "missing_skill", Severity: "error"})
 }
 
 func TestStatusVerifyLinks(t *testing.T) {
 	requireSymlinks(t)
 	root := testProjectWithConfig(t, defaultTestConfig)
 	command(t, root, "load", "review")
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	// Links continue to provide changes made in the library.
 	writeTestFile(t, root, "library/backend/SKILL.md", "Updated in the library\n")
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 
 	for _, path := range []string{"library/backend", ".skill/code-review", ".skill/review-checklist.md"} {
 		if err := os.RemoveAll(filepath.Join(root, path)); err != nil {
@@ -71,7 +70,7 @@ func TestStatusVerifyLinks(t *testing.T) {
 	unexpected := filepath.Join(t.TempDir(), "unrelated.md")
 	writeTestFile(t, filepath.Dir(unexpected), filepath.Base(unexpected), "Unrelated file\n")
 	symlinkTest(t, unexpected, filepath.Join(root, ".skill/review-checklist.md"))
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: ".skill/backend", Kind: "broken_link", Severity: "error"},
 		verificationIssue{Path: ".skill/code-review", Kind: "missing_skill", Severity: "error"},
 		verificationIssue{Path: ".skill/review-checklist.md", Kind: "wrong_link", Severity: "error"})
@@ -92,7 +91,7 @@ func TestStatusVerifyRejectsSymlinkedParents(t *testing.T) {
 				t.Fatal(err)
 			}
 			symlinkTest(t, relocated, path)
-			requireVerification(t, verifyStatusJSON(t, root, true)[0],
+			requireStatusVerification(t, root,
 				verificationIssue{Path: ".skill/backend", Kind: tc.kind, Severity: "error"})
 		})
 	}
@@ -104,10 +103,10 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 	override := readTestFile(t, root, overrideAgents)
 	writeTestFile(t, root, overrideAgents, "\ufeff"+strings.ReplaceAll(strings.TrimSuffix(override, "\n"), "\n", "\r\n"))
 	writeTestFile(t, root, claudeFilename, "My notes\r\n"+claudeImportBlockCRLF)
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 
 	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Report review findings.", "Local review instructions.", 1))
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "modified_instructions", Severity: "advisory"})
 	var stdout, stderr strings.Builder
 	err := run(root, []string{"status", "--verify"}, &stdout, &stderr, "")
@@ -118,7 +117,7 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 
 	writeTestFile(t, root, overrideAgents, override+endMarker+"\n")
 	writeTestFile(t, root, claudeFilename, claudeImportBegin+"\n")
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "invalid_instructions", Severity: "error"},
 		verificationIssue{Path: claudeFilename, Kind: "invalid_claude_import", Severity: "error"})
 
@@ -126,7 +125,7 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, root, claudeFilename, "My notes\n")
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "missing_instructions", Severity: "error"},
 		verificationIssue{Path: claudeFilename, Kind: "missing_claude_import", Severity: "error"})
 }
@@ -136,7 +135,7 @@ func TestStatusVerifyInstructionsOwnership(t *testing.T) {
 	writeTestFile(t, root, claudeFilename, claudeImportLine+"\n")
 	command(t, root, "load", "review")
 	writeTestFile(t, root, claudeFilename, "My notes\n")
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 
 	override := readTestFile(t, root, overrideAgents)
 	override = strings.NewReplacer(
@@ -147,7 +146,7 @@ func TestStatusVerifyInstructionsOwnership(t *testing.T) {
 	command(t, root, "unload")
 	assertIncludes(t, readTestFile(t, root, stateFilename), "Local review instructions.", "Local common instructions.")
 	absent(t, root, overrideAgents)
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 }
 
 func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
@@ -155,37 +154,34 @@ func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
 	command(t, root, "load", "review")
 	override := readTestFile(t, root, overrideAgents)
 	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Report review findings.", "Local review instructions.", 1))
-	config := strings.Replace(testConfig, "instructions = \"instructions/review.md\"\n", "", 1)
+	config := replaceSetting(t, testConfig, "instructions = \"instructions/review.md\"\n", "")
 	writeTestFile(t, root, configFilename, config)
 	command(t, root, "load", "review")
 
 	assertIncludes(t, readTestFile(t, root, stateFilename), "Local review instructions.")
 	override = readTestFile(t, root, overrideAgents)
 	assertExcludes(t, override, "Local review instructions.")
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Keep examples current.", "Local common instructions.", 1))
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "modified_instructions", Severity: "advisory"})
 }
 
 func TestStatusVerifyLegacyInstructions(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "review")
-	state, err := readState(openTestRoot(t, root))
-	if err != nil {
-		t.Fatal(err)
-	}
+	state := readTestState(t, openTestRoot(t, root))
 	state.Instructions.OverrideDigest = nil
 	data, err := marshalJSONFile(state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, root, stateFilename, string(data))
-	requireVerification(t, verifyStatusJSON(t, root, false)[0])
+	requireStatusVerification(t, root)
 	if err := os.Remove(filepath.Join(root, overrideAgents)); err != nil {
 		t.Fatal(err)
 	}
-	requireVerification(t, verifyStatusJSON(t, root, true)[0],
+	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "missing_instructions", Severity: "error"})
 }
 
@@ -214,6 +210,16 @@ func TestStatusVerifyAllWorktrees(t *testing.T) {
 		verificationIssue{Path: ".skill/code-review", Kind: "missing_skill", Severity: "error"})
 }
 
+func requireStatusVerification(t *testing.T, root string, want ...verificationIssue) worktreeStatus {
+	t.Helper()
+	rows := verifyStatusJSON(t, root, len(want) != 0)
+	if len(rows) != 1 {
+		t.Fatalf("expected one worktree, got %d", len(rows))
+	}
+	requireVerification(t, rows[0], want...)
+	return rows[0]
+}
+
 func verifyStatusJSON(t *testing.T, root string, wantError bool, args ...string) []worktreeStatus {
 	t.Helper()
 	var out, stderr strings.Builder
@@ -239,9 +245,10 @@ func requireVerification(t *testing.T, row worktreeStatus, want ...verificationI
 			t.Errorf("issue %+v has no message", issue)
 		}
 		issue.Message = ""
-		want[i].Path = filepath.FromSlash(want[i].Path)
-		if issue != want[i] {
-			t.Errorf("issue = %+v, want %+v", issue, want[i])
+		expected := want[i]
+		expected.Path = filepath.FromSlash(expected.Path)
+		if issue != expected {
+			t.Errorf("issue = %+v, want %+v", issue, expected)
 		}
 	}
 }

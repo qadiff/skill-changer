@@ -25,6 +25,28 @@ func openTestRoot(t *testing.T, path string) *os.Root {
 	return root
 }
 
+func readTestState(t *testing.T, root *os.Root) loadState {
+	t.Helper()
+	state, err := readState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.file == nil {
+		t.Fatal("expected saved load state")
+	}
+	return state
+}
+
+// Fail at fixture setup if the setting was renamed or is no longer unique.
+func replaceSetting(t *testing.T, config, old, replacement string) string {
+	t.Helper()
+	before, after, found := strings.Cut(config, old)
+	if !found || strings.Contains(after, old) {
+		t.Fatalf("expected exactly one %q in test configuration:\n%s", old, config)
+	}
+	return before + replacement + after
+}
+
 func writeTestFile(t *testing.T, root, name, content string) {
 	t.Helper()
 	path := filepath.Join(root, name)

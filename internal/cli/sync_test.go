@@ -194,14 +194,7 @@ func TestSyncStagesOnlyChangedItems(t *testing.T) {
 	if !slices.Equal(actions, []itemAction{{"edited.md", "Update"}}) {
 		t.Fatalf("expected only an update to edited.md, got %v", actions)
 	}
-	entries, err := os.ReadDir(filepath.Join(tx.root.Name(), pendingDirectory))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected only one staged item, got %v", entries)
-	}
-	requireContents(t, tx.root.Name(), filepath.Join(pendingDirectory, entries[0].Name()), "Updated\n")
+	requireSingleStagedFile(t, tx, "Updated\n")
 }
 
 func TestSyncRecordsChangesThatMatchTheSource(t *testing.T) {

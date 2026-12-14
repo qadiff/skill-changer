@@ -8,10 +8,18 @@ import (
 	"testing"
 )
 
-const (
-	claudeImportBlock     = claudeImportBegin + "\n" + claudeImportLine + "\n" + claudeImportEnd + "\n"
-	claudeImportBlockCRLF = claudeImportBegin + "\r\n" + claudeImportLine + "\r\n" + claudeImportEnd + "\r\n"
-)
+// Keep the expected on-disk format independent of the production renderer.
+const claudeImportBlock = `<!-- skill-changer:claude-import:begin -->
+@AGENTS.override.md
+<!-- skill-changer:claude-import:end -->
+`
+
+var claudeImportBlockCRLF = strings.ReplaceAll(claudeImportBlock, "\n", "\r\n")
+
+func expectedImport(line, newline string) string {
+	block := strings.Replace(claudeImportBlock, "@AGENTS.override.md", line, 1)
+	return strings.ReplaceAll(block, "\n", newline)
+}
 
 func applyClaudeImport(t *testing.T, root, line string, previous *claudeImportState) *claudeImportState {
 	t.Helper()
