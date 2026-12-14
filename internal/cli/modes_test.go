@@ -144,9 +144,7 @@ func TestInstructionCopiesProtectLocalFiles(t *testing.T) {
 			writeTestFile(t, root, lockFilename, "")
 			writeTestFile(t, root, file, "Personal\n")
 			requireUnchangedAfterError(t, root, "already in use", "load", "review")
-			if err := os.Remove(filepath.Join(root, file)); err != nil {
-				t.Fatal(err)
-			}
+			removeTestFile(t, root, file)
 			command(t, root, "load", "review")
 			writeTestFile(t, root, file, "Personal\n")
 			requireUnchangedAfterError(t, root, "local changes", "load", "review")

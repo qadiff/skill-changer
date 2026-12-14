@@ -46,23 +46,22 @@ func (v *statusVerification) addError(path, kind, message string) {
 
 func (v *statusVerification) verifyItem(root *os.Root, path, expected, kind string) {
 	info, err := inspectItemPath(root, path, true)
+	target, isLink := strings.CutPrefix(expected, linkStatePrefix)
 	switch {
 	case err != nil:
 		v.addError(path, "unverifiable_"+kind, err.Error())
 	case info == nil:
 		v.addError(path, "missing_"+kind, "Managed "+kind+" missing")
+	case isLink:
+		v.verifyLink(root, path, target, info, kind == "instructions")
+	case !info.IsDir() && !info.Mode().IsRegular():
+		v.addError(path, "changed_"+kind, "Expected a copy")
 	default:
-		if target, isLink := strings.CutPrefix(expected, linkStatePrefix); isLink {
-			v.verifyLink(root, path, target, info, kind == "instructions")
-		} else if !info.IsDir() && !info.Mode().IsRegular() {
-			v.addError(path, "changed_"+kind, "Expected a copy")
-		} else {
-			digest, err := itemDigest(filepath.Join(root.Name(), path), digestWithPermissions)
-			if err != nil {
-				v.addError(path, "unverifiable_"+kind, err.Error())
-			} else if digest != expected {
-				v.addError(path, "changed_"+kind, "Copied contents or permissions differ from the applied state")
-			}
+		digest, err := itemDigest(filepath.Join(root.Name(), path), digestWithPermissions)
+		if err != nil {
+			v.addError(path, "unverifiable_"+kind, err.Error())
+		} else if digest != expected {
+			v.addError(path, "changed_"+kind, "Copied contents or permissions differ from the applied state")
 		}
 	}
 }

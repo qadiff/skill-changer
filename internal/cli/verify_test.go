@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,9 +15,7 @@ func TestStatusVerifyCopiedSkills(t *testing.T) {
 	requireStatusVerification(t, root)
 
 	writeTestFile(t, root, ".skill/backend/references/notes.md", "Local edit\n")
-	if err := os.Remove(filepath.Join(root, ".skill/review-checklist.md")); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, root, ".skill/review-checklist.md")
 	writeTestFile(t, root, ".skill/unmanaged/SKILL.md", "Unmanaged\n")
 	writeTestFile(t, root, configFilename, "configuration changed after load")
 	before := treeSnapshot(t, root)
@@ -76,6 +73,25 @@ func TestStatusVerifyLinks(t *testing.T) {
 		verificationIssue{Path: ".skill/review-checklist.md", Kind: "wrong_link", Severity: "error"})
 }
 
+func TestStatusVerifyRoleLinksRequireFiles(t *testing.T) {
+	requireSymlinks(t)
+	root := t.TempDir()
+	writeTestFile(t, root, configFilename, "[roles.review]\n")
+	writeTestFile(t, root, ".skill-changer/review/AGENTS.md", "Codex\n")
+	writeTestFile(t, root, ".skill-changer/review/CLAUDE.md", "Claude\n")
+	command(t, root, "load", "review")
+	requireStatusVerification(t, root)
+
+	// Keep the recorded target path, but replace the instruction file with a directory.
+	removeTestFile(t, root, ".skill-changer/review/AGENTS.md")
+	writeTestFile(t, root, ".skill-changer/review/AGENTS.md/notes.md", "Notes\n")
+	removeTestFile(t, root, claudeFilename)
+	writeTestFile(t, root, claudeFilename, "Claude\n")
+	requireStatusVerification(t, root,
+		verificationIssue{Path: folderAgents, Kind: "broken_link", Severity: "error"},
+		verificationIssue{Path: claudeFilename, Kind: "wrong_link", Severity: "error"})
+}
+
 func TestStatusVerifyRejectsSymlinkedParents(t *testing.T) {
 	requireSymlinks(t)
 	for _, tc := range []struct{ name, config, parent, kind string }{
@@ -121,9 +137,7 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 		verificationIssue{Path: overrideAgents, Kind: "invalid_instructions", Severity: "error"},
 		verificationIssue{Path: claudeFilename, Kind: "invalid_claude_import", Severity: "error"})
 
-	if err := os.Remove(filepath.Join(root, overrideAgents)); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, root, overrideAgents)
 	writeTestFile(t, root, claudeFilename, "My notes\n")
 	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "missing_instructions", Severity: "error"},
@@ -178,9 +192,7 @@ func TestStatusVerifyLegacyInstructions(t *testing.T) {
 	}
 	writeTestFile(t, root, stateFilename, string(data))
 	requireStatusVerification(t, root)
-	if err := os.Remove(filepath.Join(root, overrideAgents)); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, root, overrideAgents)
 	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "missing_instructions", Severity: "error"})
 }
@@ -227,9 +239,9 @@ func verifyStatusJSON(t *testing.T, root string, wantError bool, args ...string)
 	if (err != nil) != wantError || stderr.Len() != 0 {
 		t.Fatalf("status --verify --json %v error = %v, stderr = %q", args, err, stderr.String())
 	}
-	var rows []worktreeStatus
-	if err := json.Unmarshal([]byte(out.String()), &rows); err != nil || len(rows) == 0 {
-		t.Fatalf("decode status --verify --json: %v\n%s", err, out.String())
+	rows := decodeRows[worktreeStatus](t, out.String())
+	if len(rows) == 0 {
+		t.Fatal("status --verify --json returned no worktrees")
 	}
 	return rows
 }

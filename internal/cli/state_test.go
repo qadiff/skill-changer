@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -21,11 +19,7 @@ func TestListRolesBeforeLibrarySync(t *testing.T) {
 	assertIncludes(t, verbose, "ROLE", "SKILLS", "INSTRUCTIONS", "review", "code-review", "instructions/review.md")
 	assertIncludes(t, strings.Join(strings.Fields(verbose), " "), " empty (none) - ")
 
-	jsonOut := command(t, root, "roles", "--json")
-	var roles []roleInfo
-	if err := json.Unmarshal([]byte(jsonOut), &roles); err != nil {
-		t.Fatalf("roles --json decode error: %v\n%s", err, jsonOut)
-	}
+	roles := decodeRows[roleInfo](t, command(t, root, "roles", "--json"))
 	want := []roleInfo{
 		{Name: "backend", Skills: []string{"./backend"}},
 		{Name: "db-debug", Skills: []string{"db-debug"}},
@@ -89,10 +83,7 @@ func TestStatusJSONFallsBackToFirstManagedTarget(t *testing.T) {
 func readStatusJSON(t *testing.T, root string) worktreeStatus {
 	t.Helper()
 	out := command(t, root, "status", "--json")
-	var rows []worktreeStatus
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		t.Fatalf("decode status --json: %v\n%s", err, out)
-	}
+	rows := decodeRows[worktreeStatus](t, out)
 	if len(rows) != 1 {
 		t.Fatalf("expected one status row, got %s", out)
 	}
@@ -122,9 +113,7 @@ func TestReadOnlyCommandsLeaveStateUntouched(t *testing.T) {
 	command(t, root, sync...)
 
 	// A Git checkout can contain the manifests with no lock file yet.
-	if err := os.Remove(filepath.Join(root, lockFilename)); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, root, lockFilename)
 	withoutLock := treeSnapshot(t, root)
 	assertIncludes(t, command(t, root, "status"), "review")
 	assertIncludes(t, command(t, root, "status", "--verify"), "Verification passed")

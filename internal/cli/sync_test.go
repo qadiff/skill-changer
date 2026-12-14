@@ -48,9 +48,7 @@ func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
 	writeTestFile(t, source, "backend/SKILL.md", "Updated\n")
 	writeTestFile(t, source, "new/SKILL.md", "New\n")
 	for _, removed := range []string{"checklist.md", "backend/references/notes.md"} {
-		if err := os.Remove(filepath.Join(source, filepath.FromSlash(removed))); err != nil {
-			t.Fatal(err)
-		}
+		removeTestFile(t, source, removed)
 	}
 	for _, target := range []string{second, first} {
 		command(t, cwd, syncArgs(source, target)...)
@@ -136,9 +134,7 @@ func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 	writeTestFile(t, source, "update.md", "Updated\n")
 	writeTestFile(t, source, "add.md", "Added\n")
 	for _, path := range []string{"source/remove.md", "source/gone.md", "target/gone.md"} {
-		if err := os.Remove(filepath.Join(root, path)); err != nil {
-			t.Fatal(err)
-		}
+		removeTestFile(t, root, path)
 	}
 	// A preview only needs to read the source and destination.
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
@@ -209,9 +205,7 @@ func TestSyncRecordsChangesThatMatchTheSource(t *testing.T) {
 	requireContents(t, root, "target/edited.md", "Matching edits\n")
 
 	// The next removal succeeds only if sync recorded the matching content.
-	if err := os.Remove(filepath.Join(root, "source", "edited.md")); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, root, "source/edited.md")
 	assertIncludes(t, command(t, root, args...), "Remove edited.md")
 	absent(t, root, "target/edited.md")
 }
@@ -278,9 +272,7 @@ func TestSyncReconcilesAfterDestinationPermissionsChange(t *testing.T) {
 		toggleGroupWrite(t, filepath.Join(target, name))
 	}
 	writeTestFile(t, source, "update/SKILL.md", "Updated\n")
-	if err := os.Remove(filepath.Join(source, "remove.md")); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, source, "remove.md")
 	command(t, root, syncArgs(source, target)...)
 	requireContents(t, target, "update/SKILL.md", "Updated\n")
 	requireContents(t, target, "update/references/notes.md", "Reference\n")
@@ -335,9 +327,7 @@ func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
 			requireTreeUnchanged(t, root, before)
 
 			writeTestFile(t, root, "source/"+path, "Updated\r\n")
-			if err := os.Remove(filepath.Join(root, "source", "remove.md")); err != nil {
-				t.Fatal(err)
-			}
+			removeTestFile(t, root, "source/remove.md")
 			before = treeSnapshot(t, root)
 			const actions = "Remove remove.md\nUpdate review\n"
 			assertIncludes(t, command(t, root, preview...), actions)

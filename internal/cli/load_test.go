@@ -391,9 +391,7 @@ func TestUnloadRefusesModifiedManagedSkills(t *testing.T) {
 func TestUnloadWorksWithoutConfig(t *testing.T) {
 	root := testProjectWithConfig(t, "claude = true\n"+testConfig)
 	command(t, root, "load", "backend")
-	if err := os.Remove(filepath.Join(root, configFilename)); err != nil {
-		t.Fatal(err)
-	}
+	removeTestFile(t, root, configFilename)
 	command(t, root, "unload")
 	absent(t, root, ".skill/backend")
 	absent(t, root, overrideAgents)

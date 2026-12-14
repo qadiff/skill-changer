@@ -319,9 +319,7 @@ instructions = "instructions/implement.md"
 			override := readTestFile(t, root, overrideAgents)
 			edited := strings.Replace(override, "Report review findings.", "Cite evidence.", 1)
 			writeTestFile(t, root, overrideAgents, edited+"\nPersonal note.\n")
-			if err := os.Remove(filepath.Join(root, stateFilename)); err != nil {
-				t.Fatal(err)
-			}
+			removeTestFile(t, root, stateFilename)
 
 			out := command(t, root, "load", firstRole)
 			assertIncludes(t, out, "Recovered instructions from AGENTS.override.md")

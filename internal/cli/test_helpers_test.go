@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +55,13 @@ func writeTestFile(t *testing.T, root, name, content string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeTestFile(t *testing.T, root, name string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(root, name)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -129,6 +137,15 @@ func command(t *testing.T, cwd string, args ...string) string {
 		t.Fatalf("%v: %v\n%s", args, err, stderr.String())
 	}
 	return out.String()
+}
+
+func decodeRows[T any](t *testing.T, output string) []T {
+	t.Helper()
+	var rows []T
+	if err := json.Unmarshal([]byte(output), &rows); err != nil {
+		t.Fatalf("decode JSON output: %v\n%s", err, output)
+	}
+	return rows
 }
 
 func requireCommandError(t *testing.T, cwd, message string, args ...string) {
