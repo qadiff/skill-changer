@@ -45,19 +45,16 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	rootPath := cwd
+	path := cwd
 	if gitRoot, err := gitRevParsePath(cwd, "--show-toplevel"); err == nil {
-		rootPath = gitRoot
+		path = gitRoot
 	}
-	rootPath, err := filepath.EvalSymlinks(rootPath)
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(rootPath)
+	root, err := openResolvedRoot(path)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	rootPath := root.Name()
 
 	_, info, err := readWorktreeFile(root, configFilename)
 	if err != nil {
@@ -67,25 +64,7 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s already exists (use --force to overwrite)", configFilename)
 	}
 
-	if cfg.Source == "" {
-		cfg.Source = detectSourceDirectory(root)
-	}
-	if !utf8.ValidString(cfg.Source) {
-		return fmt.Errorf("source path must be UTF-8: %q", cfg.Source)
-	}
-	// The ignore paths cover the source entry even if it links elsewhere.
-	sourcePath := pathFrom(rootPath, cfg.Source)
-	if err := validateSourceLocation(rootPath, sourcePath, cfg.Targets); err != nil {
-		return err
-	}
-	sourceDir, _, err := resolveDirectory(sourcePath, true)
-	if err != nil {
-		return fmt.Errorf("source: %w", err)
-	}
-	if err := validateSourceLocation(rootPath, sourceDir, cfg.Targets); err != nil {
-		return err
-	}
-	content, err := renderInitConfig(cfg, discoverSkills(sourceDir))
+	content, err := cfg.initialConfig(root)
 	if err != nil {
 		return err
 	}
@@ -109,6 +88,28 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, strings.Join(entries, "\n"))
 	}
 	return nil
+}
+
+func (cfg config) initialConfig(root *os.Root) ([]byte, error) {
+	if cfg.Source == "" {
+		cfg.Source = detectSourceDirectory(root)
+	}
+	if !utf8.ValidString(cfg.Source) {
+		return nil, fmt.Errorf("source path must be UTF-8: %q", cfg.Source)
+	}
+	// The ignore paths cover the source entry even if it links elsewhere.
+	sourcePath := pathFrom(root.Name(), cfg.Source)
+	if err := validateSourceLocation(root.Name(), sourcePath, cfg.Targets); err != nil {
+		return nil, err
+	}
+	sourceDir, _, err := resolveDirectory(sourcePath, true)
+	if err != nil {
+		return nil, fmt.Errorf("source: %w", err)
+	}
+	if err := validateSourceLocation(root.Name(), sourceDir, cfg.Targets); err != nil {
+		return nil, err
+	}
+	return renderInitConfig(cfg, discoverSkills(sourceDir))
 }
 
 // Init has no state directory yet. Reuse the update and rollback logic in a

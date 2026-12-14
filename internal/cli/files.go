@@ -12,6 +12,14 @@ import (
 	"strings"
 )
 
+func openResolvedRoot(path string) (*os.Root, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(resolved)
+}
+
 // Inspect all components so a write or rollback can detect directory links.
 func inspectPath(root *os.Root, path string) (fs.FileInfo, error) {
 	return inspectItemPath(root, path, false)

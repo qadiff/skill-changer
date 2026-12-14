@@ -23,9 +23,10 @@ type itemSource struct {
 type itemSources map[string]itemSource
 
 type plannedItem struct {
-	itemSource // Empty when an item is no longer selected.
-	oldDigest  string
-	managed    bool
+	itemSource
+	content   []byte // Generated file in place of a library source.
+	oldDigest string
+	managed   bool
 }
 
 type itemPlanner struct {
@@ -167,61 +168,26 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 	if path == folderAgents || path == claudeFilename {
 		kind = "instruction file"
 	}
-	oldLink, wasLink := strings.CutPrefix(plan.oldDigest, linkStatePrefix)
-	// Worktree loads can replace or remove previously managed links in any mode.
-	info, err := p.inspect(path, p.scope == digestWithPermissions && wasLink)
+	item := change{Path: path, Scope: p.scope}
+	current, modified, err := p.inspectExisting(&item, plan, kind)
 	if err != nil {
 		return "", "", err
 	}
-	if info != nil && !plan.managed {
-		return "", "", fmt.Errorf("%s destination is already in use: %q", kind, path)
-	}
-
-	item := change{Path: path, HadOld: info != nil, Scope: p.scope}
-	var current string
-	switch {
-	case info == nil:
-	case info.Mode()&os.ModeSymlink != 0:
-		item.OldLink, err = p.root.Readlink(path)
-		if err != nil {
-			return "", "", err
-		}
-		if item.OldLink != oldLink {
-			return "", "", fmt.Errorf("managed %s has local changes: %q", kind, path)
-		}
-		current = plan.oldDigest
-	case p.scope == digestContents:
-		sums, err := syncTargetTree.syncDigests(filepath.Join(p.rootPath, path))
-		if err != nil {
-			return "", "", err
-		}
-		current, item.oldDigest = sums.portable, sums.exact
-		// Older manifests recorded the bytes before any checkout conversion.
-		if plan.oldDigest == sums.exact || plan.oldDigest == sums.crlf {
-			plan.oldDigest = current
-		}
-	default:
-		current, err = itemDigest(filepath.Join(p.rootPath, path), p.scope)
-		if err != nil {
-			return "", "", err
-		}
-		item.oldDigest = current
-	}
-	digest, err := p.prepareReplacement(&item, plan.itemSource, current)
+	digest, err := p.prepareReplacement(&item, plan, current)
 	if err != nil {
 		return "", "", err
 	}
 	if current == digest {
 		return digest, "", nil
 	}
-	if item.HadOld && current != plan.oldDigest {
+	if modified {
 		return "", "", fmt.Errorf("managed %s has local changes: %q", kind, path)
 	}
 	if p.tx != nil {
 		p.tx.changes = append(p.tx.changes, item)
 	}
 	switch {
-	case plan.source == "":
+	case digest == "":
 		return "", "Remove", nil
 	case item.HadOld:
 		return digest, "Update", nil
@@ -230,7 +196,46 @@ func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string,
 	}
 }
 
-func (p itemPlanner) prepareReplacement(item *change, input itemSource, current string) (string, error) {
+// Record the exact version for rollback while comparing against the manifest.
+// A modified copy is harmless if it already matches the requested replacement.
+func (p itemPlanner) inspectExisting(item *change, plan plannedItem, kind string) (digest string, modified bool, err error) {
+	oldLink, wasLink := strings.CutPrefix(plan.oldDigest, linkStatePrefix)
+	info, err := p.inspect(item.Path, p.scope == digestWithPermissions && wasLink)
+	if err != nil || info == nil {
+		return "", false, err
+	}
+	if !plan.managed {
+		return "", false, fmt.Errorf("%s destination is already in use: %q", kind, item.Path)
+	}
+	item.HadOld = true
+	if info.Mode()&os.ModeSymlink != 0 {
+		item.OldLink, err = p.root.Readlink(item.Path)
+		if err != nil {
+			return "", false, err
+		}
+		if item.OldLink != oldLink {
+			return "", false, fmt.Errorf("managed %s has local changes: %q", kind, item.Path)
+		}
+		return plan.oldDigest, false, nil
+	}
+	path := filepath.Join(p.rootPath, item.Path)
+	if p.scope == digestContents {
+		sums, err := syncTargetTree.syncDigests(path)
+		if err != nil {
+			return "", false, err
+		}
+		item.oldDigest = sums.exact
+		return sums.portable, !sums.matches(plan.oldDigest), nil
+	}
+	item.oldDigest, err = itemDigest(path, p.scope)
+	return item.oldDigest, item.oldDigest != plan.oldDigest, err
+}
+
+func (p itemPlanner) prepareReplacement(item *change, input plannedItem, current string) (string, error) {
+	if input.content != nil {
+		err := p.tx.writeStage(item, input.content, 0o644, false)
+		return item.NewDigest, err
+	}
 	source := input.source
 	if source == "" {
 		return "", nil

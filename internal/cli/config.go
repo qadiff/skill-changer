@@ -23,16 +23,16 @@ const (
 )
 
 type config struct {
-	Source       string             `toml:"source"`
-	Target       *string            `toml:"target,omitempty"`
-	Targets      []string           `toml:"targets,omitempty"`
-	LegacyMode   *string            `toml:"skill_mode,omitempty"`
-	Defaults     defaults           `toml:"defaults"`
-	Instructions *instructionConfig `toml:"instructions,omitempty"`
-	AgentsBase   string             `toml:"agents_base,omitempty"`
-	Claude       bool               `toml:"claude,omitempty"`
-	Roles        map[string]role    `toml:"roles,omitempty"`
-	Settings     map[string]string  `toml:"settings,omitempty"`
+	Source       string            `toml:"source"`
+	Target       *string           `toml:"target,omitempty"`
+	Targets      []string          `toml:"targets,omitempty"`
+	LegacyMode   *string           `toml:"skill_mode,omitempty"`
+	Defaults     defaults          `toml:"defaults"`
+	Instructions instructionConfig `toml:"instructions,omitzero"`
+	AgentsBase   string            `toml:"agents_base,omitempty"`
+	Claude       bool              `toml:"claude,omitempty"`
+	Roles        map[string]role   `toml:"roles,omitempty"`
+	Settings     map[string]string `toml:"settings,omitempty"`
 }
 
 type role struct {
@@ -49,7 +49,7 @@ func decodeConfig(root *os.Root) (config, error) {
 	}
 	defer file.Close()
 
-	cfg := config{Defaults: defaults{Mode: skillModeLink}, Instructions: &instructionConfig{}}
+	cfg := config{Defaults: defaults{Mode: skillModeLink}}
 	if err := toml.NewDecoder(file).DisallowUnknownFields().Decode(&cfg); err != nil {
 		return config{}, fmt.Errorf("%s: %w", configFilename, err)
 	}

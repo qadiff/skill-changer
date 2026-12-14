@@ -1,22 +1,17 @@
 package cli
 
-import (
-	"fmt"
-	"path/filepath"
-)
-
 // Resolve new instruction sources relative to the library, like skill names.
 // Legacy agents_base and role instructions remain relative to the worktree.
-func (m *instructionMerge) libraryFile(library string, file *instructionFile) (itemSource, error) {
+func (m *instructionMerge) libraryFile(library string, file *instructionFile) (itemSource, string, error) {
 	if file == nil {
-		return itemSource{}, nil
+		return itemSource{}, "", nil
 	}
 	path, err := libraryPath(library, file.Source)
 	if err != nil {
-		return itemSource{}, err
+		return itemSource{}, "", err
 	}
-	_, err = m.resolvedSource(path, false)
-	return itemSource{path, file.Mode}, err
+	input, err := m.resolvedSource(path, false)
+	return itemSource{path, file.Mode}, input.text, err
 }
 
 func (next *instructionState) place(tx *transaction, path string, input itemSource, old string) error {
@@ -28,7 +23,7 @@ func (next *instructionState) place(tx *transaction, path string, input itemSour
 	if err != nil {
 		return err
 	}
-	if digest != "" && input.mode != modeImport {
+	if digest != "" {
 		if next.Files == nil {
 			next.Files = make(map[string]string)
 		}
@@ -37,46 +32,44 @@ func (next *instructionState) place(tx *transaction, path string, input itemSour
 	return nil
 }
 
-func (next *instructionState) placeClaude(tx *transaction, previous instructionState, input itemSource, line string) error {
-	if input.mode == modeImport {
+func (next *instructionState) placeClaude(tx *transaction, previous instructionState, input itemSource, followAgents bool) error {
+	old := previous.Files[claudeFilename]
+	if input.source != "" && input.mode != modeImport {
+		if previous.Claude != nil {
+			digest, err := previous.Claude.ownedDigest(tx.root)
+			if err != nil {
+				return err
+			}
+			old = digest
+		}
+		return next.place(tx, claudeFilename, input, old)
+	}
+	// Explicit Claude imports take precedence over the legacy claude = true setting.
+	var line string
+	switch {
+	case input.mode == modeImport:
 		var err error
 		line, err = claudeSourceLine(tx.root.Name(), input.source)
 		if err != nil {
 			return err
 		}
-		input.source = ""
+	case followAgents && next.OverrideDigest != nil && *next.OverrideDigest != "":
+		line = claudeImportLine
+	case followAgents && next.Files[folderAgents] != "":
+		line = "@" + folderAgents
 	}
-	old := previous.Files[claudeFilename]
-	if input.source == "" && old == "" {
+	if old == "" {
 		var err error
 		next.Claude, err = prepareClaudeImport(tx, line, previous.Claude)
 		return err
 	}
-	if previous.Claude != nil {
-		// A block in a user's document never grants ownership of that document.
-		data, info, err := readWorktreeFile(tx.root, claudeFilename)
-		if err != nil {
-			return err
-		}
-		if info != nil {
-			start, end, err := findClaudeImport(string(data), previous.Claude.line())
-			if err != nil {
-				return err
-			}
-			if !previous.Claude.Created || start != 0 || end != len(data) {
-				return fmt.Errorf("cannot replace %s containing personal instructions", claudeFilename)
-			}
-			old = info.digest
-		}
-	}
+
+	// Replace a previously managed link or copy in a single transaction step.
+	plan := plannedItem{oldDigest: old, managed: true}
 	if line != "" {
-		// Switch a managed copy or link to a fresh import in one replacement.
-		stage := tx.stagePath()
-		if err := tx.root.WriteFile(stage, []byte(importBlock(line, "\n")), 0o644); err != nil {
-			return err
-		}
-		input = itemSource{filepath.Join(tx.root.Name(), stage), modeImport}
+		plan.content = []byte(importBlock(line, "\n"))
 		next.Claude = &claudeImportState{Created: true, Line: line}
 	}
-	return next.place(tx, claudeFilename, input, old)
+	_, _, err := tx.planner(digestWithPermissions).prepareItem(claudeFilename, plan)
+	return err
 }

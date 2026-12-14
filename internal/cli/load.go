@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -39,16 +38,9 @@ func readState(root *os.Root) (loadState, error) {
 	}
 	state.file = file
 	managed := state.managedTargets()
-	if state.Version != 1 || (len(managed) == 0 && (len(state.Skills) > 0 || len(state.Roles) > 0)) {
+	if state.Version != 1 || !state.Instructions.valid() ||
+		(len(managed) == 0 && (len(state.Skills) > 0 || len(state.Roles) > 0)) {
 		return loadState{}, errors.New("invalid skill-changer state")
-	}
-	if c := state.Instructions.Claude; c != nil && (!strings.HasPrefix(c.line(), "@") || strings.ContainsAny(c.line(), "\r\n")) {
-		return loadState{}, errors.New("invalid skill-changer state")
-	}
-	for path, digest := range state.Instructions.Files {
-		if (path != folderAgents && path != claudeFilename) || digest == "" || (path == claudeFilename && state.Instructions.Claude != nil) {
-			return loadState{}, errors.New("invalid skill-changer state")
-		}
 	}
 	targets := sortedKeys(managed)
 	for _, target := range targets {
@@ -90,29 +82,21 @@ func readAppliedState(path string, verify bool) (worktreeStatus, error) {
 
 // changeRoles unloads the worktree when no roles are requested.
 func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
-	rootPath, err := filepath.EvalSymlinks(rootPath)
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(rootPath)
+	root, err := openResolvedRoot(rootPath)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 
 	var cfg config
-	var roles []string
-	var items itemSources
+	var selected roleSelection
 	if len(requested) > 0 {
 		cfg, err = readConfig(root)
 		if err != nil {
 			return err
 		}
-		roles, items, err = selectItems(cfg, requested)
+		selected, err = cfg.selectRoles(requested)
 		if err != nil {
-			return err
-		}
-		if err := cfg.selectInstructions(roles); err != nil {
 			return err
 		}
 	}
@@ -135,10 +119,11 @@ func changeRoles(rootPath string, requested []string, stdout io.Writer) error {
 	if len(requested) == 0 {
 		return unloadRoles(tx, previous, stdout)
 	}
-	return loadRoles(tx, cfg, previous, roles, items, stdout)
+	return loadRoles(tx, cfg, previous, selected, stdout)
 }
 
-func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, items itemSources, stdout io.Writer) error {
+func loadRoles(tx *transaction, cfg config, previous loadState, selected roleSelection, stdout io.Writer) error {
+	roles, items := selected.names, selected.skills
 	rootPath := tx.root.Name()
 	managed := previous.managedTargets()
 	placement := tx.planner(digestWithPermissions)
@@ -147,7 +132,7 @@ func loadRoles(tx *transaction, cfg config, previous loadState, roles []string, 
 		return err
 	}
 	skillTargets := slices.Concat(cfg.Targets, sortedKeys(managed))
-	instructions, err := prepareInstructions(tx, cfg, previous.Instructions, roles, skillTargets)
+	instructions, err := prepareInstructions(tx, cfg, previous.Instructions, selected, skillTargets)
 	if err != nil {
 		return err
 	}
@@ -222,63 +207,4 @@ func unloadRoles(tx *transaction, previous loadState, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "Unloaded in %s (%d managed items removed)\n", rootPath, len(actions))
 	}
 	return nil
-}
-
-type selectedSkill struct {
-	itemSource
-	name string
-	path string
-}
-
-func selectItems(cfg config, requested []string) ([]string, itemSources, error) {
-	selected := make(map[string]selectedSkill)
-	var roles []string
-	for _, name := range requested {
-		role, ok := cfg.Roles[name]
-		if !ok || name == "" {
-			return nil, nil, fmt.Errorf("unknown role %q (see skill-changer roles)", name)
-		}
-		if slices.Contains(roles, name) {
-			continue
-		}
-		roles = append(roles, name)
-		for _, spec := range role.skills {
-			entry := spec.name
-			path := filepath.Clean(filepath.FromSlash(entry))
-			base := filepath.Base(path)
-			key := strings.ToLower(base)
-			previous, exists := selected[key]
-			if exists && previous.mode != spec.mode {
-				return nil, nil, fmt.Errorf("conflicting modes for skill %q: %s and %s", base, previous.mode, spec.mode)
-			}
-			if exists && previous.path == path {
-				continue
-			}
-			if !filepath.IsLocal(path) || path == "." || !validSkillDestination(cfg.Targets, base) {
-				return nil, nil, fmt.Errorf("invalid skill path %q in role %q", entry, name)
-			}
-			source, err := libraryPath(cfg.Source, path)
-			if err != nil {
-				return nil, nil, fmt.Errorf("role %q skill %q: %w", name, entry, err)
-			}
-			if exists && (previous.name != base || previous.source != source) {
-				return nil, nil, fmt.Errorf("skills %q and %q have the same destination name %q", previous.source, source, base)
-			}
-			selected[key] = selectedSkill{itemSource{source, spec.mode}, base, path}
-		}
-	}
-	items := make(itemSources, len(selected))
-	for _, item := range selected {
-		items[item.name] = item.itemSource
-	}
-	return roles, items, nil
-}
-
-func validSkillDestination(targets []string, name string) bool {
-	for _, target := range targets {
-		if !validOutputPath(filepath.Join(target, name)) {
-			return false
-		}
-	}
-	return true
 }

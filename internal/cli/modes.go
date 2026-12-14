@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"fmt"
-	"path/filepath"
 )
 
 const modeImport = "import"
@@ -44,42 +43,11 @@ func (file *instructionFile) resolve(prefix, name, defaultMode string) error {
 	return checkMode(key+".mode", file.Mode)
 }
 
-func (files instructionConfig) withDefaults(shared *instructionConfig) instructionConfig {
+func (files instructionConfig) withDefaults(shared instructionConfig) instructionConfig {
 	return instructionConfig{
 		Agents: cmp.Or(files.Agents, shared.Agents),
 		Claude: cmp.Or(files.Claude, shared.Claude),
 	}
-}
-
-// Only explicit role choices can conflict. Apply shared files after combining roles.
-func (cfg *config) selectInstructions(roles []string) error {
-	var selected instructionConfig
-	var agentsRole, claudeRole string
-	for _, name := range roles {
-		r := cfg.Roles[name]
-		if r.Agents != nil {
-			if selected.Agents != nil && !selected.Agents.sameAs(r.Agents) {
-				return fmt.Errorf("conflicting %s settings in roles %q and %q", folderAgents, agentsRole, name)
-			}
-			selected.Agents, agentsRole = r.Agents, name
-		}
-		if r.Claude != nil {
-			if selected.Claude != nil && !selected.Claude.sameAs(r.Claude) {
-				return fmt.Errorf("conflicting %s settings in roles %q and %q", claudeFilename, claudeRole, name)
-			}
-			selected.Claude, claudeRole = r.Claude, name
-		}
-	}
-	files := selected.withDefaults(cfg.Instructions)
-	cfg.Instructions = &files
-	if files.Claude != nil {
-		cfg.Claude = false
-	}
-	return nil
-}
-
-func (file instructionFile) sameAs(other *instructionFile) bool {
-	return file.Mode == other.Mode && filepath.Clean(file.Source) == filepath.Clean(other.Source)
 }
 
 type skillSpec struct {

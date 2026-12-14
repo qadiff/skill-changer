@@ -21,6 +21,11 @@ type syncDigests struct {
 	crlf     string
 }
 
+// Older manifests recorded the bytes before any checkout conversion.
+func (d syncDigests) matches(saved string) bool {
+	return saved == d.portable || saved == d.exact || saved == d.crlf
+}
+
 func (view treeView) syncDigests(path string) (syncDigests, error) {
 	portable, exact, crlf := sha256.New(), sha256.New(), sha256.New()
 	all := io.MultiWriter(portable, exact, crlf)

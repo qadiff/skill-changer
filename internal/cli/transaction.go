@@ -71,6 +71,14 @@ func fileChange(path string, previous *fileVersion) change {
 
 func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, previous *fileVersion) error {
 	item := fileChange(path, previous)
+	if err := tx.writeStage(&item, data, mode, previous != nil && previous.mode == mode); err != nil {
+		return err
+	}
+	tx.changes = append(tx.changes, item)
+	return nil
+}
+
+func (tx *transaction) writeStage(item *change, data []byte, mode os.FileMode, preserveMode bool) error {
 	item.Stage = tx.stagePath()
 	if err := tx.root.WriteFile(item.Stage, data, mode); err != nil {
 		return err
@@ -80,7 +88,7 @@ func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, pre
 		return err
 	}
 	installedMode := info.Mode().Perm()
-	if previous != nil && previous.mode == mode && installedMode != mode {
+	if preserveMode && installedMode != mode {
 		// Preserve existing permissions even with a more restrictive umask.
 		if err := tx.root.Chmod(item.Stage, mode); err != nil {
 			return err
@@ -88,7 +96,6 @@ func (tx *transaction) stageFile(path string, data []byte, mode os.FileMode, pre
 		installedMode = mode
 	}
 	item.NewDigest = fileDigest(data, installedMode)
-	tx.changes = append(tx.changes, item)
 	return nil
 }
 

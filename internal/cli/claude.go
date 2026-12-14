@@ -27,6 +27,23 @@ func (s *claudeImportState) line() string {
 	return cmp.Or(s.Line, claudeImportLine)
 }
 
+// An import grants ownership of the whole file only if we created it and
+// the original block still accounts for every byte.
+func (s *claudeImportState) ownedDigest(root *os.Root) (string, error) {
+	data, info, err := readWorktreeFile(root, claudeFilename)
+	if err != nil || info == nil {
+		return "", err
+	}
+	start, end, err := findClaudeImport(string(data), s.line())
+	if err != nil {
+		return "", err
+	}
+	if !s.Created || start != 0 || end != len(data) {
+		return "", fmt.Errorf("cannot replace %s containing personal instructions", claudeFilename)
+	}
+	return info.digest, nil
+}
+
 func claudeSourceLine(root, source string) (string, error) {
 	path, err := filepath.Rel(root, source)
 	if err != nil {
