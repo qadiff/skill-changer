@@ -8,7 +8,6 @@ import (
 	"hash"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"unicode/utf8"
 )
@@ -37,17 +36,12 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 		exact, crlf = sha256.New(), sha256.New()
 		all = io.MultiWriter(portable, exact, crlf)
 	}
-	err := view.walk(path, func(name, relative string, info fs.FileInfo) error {
+	err := view.walk(path, func(relative string, info fs.FileInfo, file io.Reader) error {
 		relative = filepath.ToSlash(relative)
 		if info.IsDir() {
 			fmt.Fprintf(all, "d %q 0\n", relative)
 			return nil
 		}
-		file, err := os.Open(name)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
 		var buf bytes.Buffer
 		if _, err := io.CopyN(&buf, file, 8192); err != nil && err != io.EOF {
 			return err
@@ -55,7 +49,7 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 		// Stream binary assets without buffering the entire file.
 		if bytes.IndexByte(buf.Bytes(), 0) >= 0 {
 			writeFileHeader(all, relative, 0, info.Size())
-			_, err = io.Copy(all, io.MultiReader(&buf, file))
+			_, err := io.Copy(all, io.MultiReader(&buf, file))
 			return err
 		}
 		if _, err := buf.ReadFrom(file); err != nil {

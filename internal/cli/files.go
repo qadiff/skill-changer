@@ -101,16 +101,11 @@ const (
 )
 
 func (view treeView) copy(source, destination string) error {
-	return view.walk(source, func(path, relative string, info fs.FileInfo) error {
+	return view.walk(source, func(relative string, info fs.FileInfo, input io.Reader) error {
 		target := filepath.Join(destination, relative)
 		if info.IsDir() {
 			return os.Mkdir(target, info.Mode().Perm()|0o700)
 		}
-		input, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer input.Close()
 		output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 		if err != nil {
 			return err
@@ -144,7 +139,7 @@ func writeFileHeader(hash io.Writer, name string, permissions fs.FileMode, size 
 
 func itemDigest(path string, scope digestScope) (string, error) {
 	hash := sha256.New()
-	err := fullTree.walk(path, func(name, relative string, info fs.FileInfo) error {
+	err := fullTree.walk(path, func(relative string, info fs.FileInfo, file io.Reader) error {
 		relative = filepath.ToSlash(relative)
 		var permissions fs.FileMode
 		if scope == digestWithPermissions {
@@ -155,18 +150,15 @@ func itemDigest(path string, scope digestScope) (string, error) {
 			return nil
 		}
 		writeFileHeader(hash, relative, permissions, info.Size())
-		file, err := os.Open(name)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		_, err = io.Copy(hash, file)
+		_, err := io.Copy(hash, file)
 		return err
 	})
 	return hex.EncodeToString(hash.Sum(nil)), err
 }
 
-func (view treeView) walk(base string, visit func(path, relative string, info fs.FileInfo) error) error {
+// walk supplies a reader for each regular file and nil for directories.
+// A nil visitor validates the tree for linking without opening files.
+func (view treeView) walk(base string, visit func(relative string, info fs.FileInfo, file io.Reader) error) error {
 	return filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -197,6 +189,14 @@ func (view treeView) walk(base string, visit func(path, relative string, info fs
 		if err != nil {
 			return err
 		}
-		return visit(path, relative, info)
+		if info.IsDir() {
+			return visit(relative, info, nil)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		return visit(relative, info, file)
 	})
 }
