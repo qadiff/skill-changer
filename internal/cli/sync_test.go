@@ -54,8 +54,7 @@ func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
 		command(t, cwd, syncArgs(source, target)...)
 		requireContents(t, target, "backend/SKILL.md", "Updated\n")
 		requireContents(t, target, "new/SKILL.md", "New\n")
-		absent(t, target, "checklist.md")
-		absent(t, target, "backend/references/notes.md")
+		absent(t, target, "checklist.md", "backend/references/notes.md")
 	}
 	requireContents(t, first, "personal/SKILL.md", "Personal\n")
 	requireContents(t, source, "backend/SKILL.md", "Updated\n")

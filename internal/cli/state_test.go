@@ -142,9 +142,8 @@ func TestStateCommandsRejectDirectoryAtLockPath(t *testing.T) {
 }
 
 func TestStatusKeepsRoleWithTabsAndNewlinesOnOneRow(t *testing.T) {
-	root := testProject(t)
 	const name = "review  then\tand\ncheck"
-	writeTestFile(t, root, configFilename, testConfig+`
+	root := testProjectWithConfig(t, testConfig+`
 [roles."review  then\tand\ncheck"]
 skills = ["backend"]
 `)

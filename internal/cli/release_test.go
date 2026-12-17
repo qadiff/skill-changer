@@ -30,11 +30,7 @@ printf 'partially extracted\n' > "$4/README.md"
 exit 37
 `)
 	before := treeSnapshot(t, root)
-	log, err := failing.CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 37 {
-		t.Fatalf("expected the simulated extraction failure, got %v\n%s", err, log)
-	}
+	requireReleaseFailure(t, failing)
 	requireTreeUnchanged(t, root, before)
 
 	if log, err := exec.Command("bash", script, output).CombinedOutput(); err != nil {
@@ -48,6 +44,16 @@ exit 37
 		t.Fatalf("export unexpectedly accepted an existing destination\n%s", log)
 	}
 	requireTreeUnchanged(t, root, before)
+}
+
+// Exit 37 identifies the injected failure in a stubbed command.
+func requireReleaseFailure(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	log, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 37 {
+		t.Fatalf("expected simulated failure from %v, got %v\n%s", cmd.Args, err, log)
+	}
 }
 
 func requireReleaseShellTools(t *testing.T, tools ...string) {
@@ -74,6 +80,14 @@ func stubReleaseTool(t *testing.T, cmd *exec.Cmd, root, name, script string) {
 
 const testReleaseVersion = "v0.0.0-test"
 
+var releaseFiles = []string{
+	"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "README.md", "README.ja.md", "SECURITY.md",
+	"examples/quickstart/project/skill-changer.toml", "examples/quickstart/project/.gitignore",
+	"examples/quickstart/project/.skill-changer/review/instructions.md",
+	"docs/media/skill-changer-demo.mp4", "docs/media/skill-changer-demo.gif",
+	"docs/media/too-many-skills.jpg", "skills/skill-changer/SKILL.md",
+}
+
 func testPackageReleaseCommand(t *testing.T) (*exec.Cmd, string) {
 	t.Helper()
 	script, err := filepath.Abs("../../.github/scripts/package-release.sh")
@@ -81,13 +95,7 @@ func testPackageReleaseCommand(t *testing.T) (*exec.Cmd, string) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	for _, path := range []string{
-		"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "README.md", "README.ja.md", "SECURITY.md",
-		"examples/quickstart/project/skill-changer.toml", "examples/quickstart/project/.gitignore",
-		"examples/quickstart/project/.skill-changer/review/instructions.md",
-		"docs/media/skill-changer-demo.mp4", "docs/media/skill-changer-demo.gif",
-		"docs/media/too-many-skills.jpg", "skills/skill-changer/SKILL.md",
-	} {
+	for _, path := range releaseFiles {
 		writeTestFile(t, root, path, "fixture\n")
 	}
 	output := filepath.Join(root, "release assets")
@@ -118,11 +126,7 @@ func TestPackageReleaseKeepsPreviousArtifactsOnBuildFailure(t *testing.T) {
 	writeTestFile(t, output, "SHA256SUMS", "previous checksums\n")
 	before := treeSnapshot(t, output)
 
-	log, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 37 {
-		t.Fatalf("expected the simulated build failure, got %v\n%s", err, log)
-	}
+	requireReleaseFailure(t, cmd)
 	requireTreeUnchanged(t, output, before)
 }
 
@@ -161,11 +165,7 @@ func TestPackageReleaseIncludesDocumentationAndChecksums(t *testing.T) {
 					t.Errorf("%s should contain only the %s executable", archive, executable)
 				}
 			}
-			for _, path := range []string{
-				"README.md", "README.ja.md", "docs/media/skill-changer-demo.gif",
-				"docs/media/too-many-skills.jpg", "examples/quickstart/project/.gitignore",
-				"examples/quickstart/project/.skill-changer/review/instructions.md", "skills/skill-changer/SKILL.md",
-			} {
+			for _, path := range releaseFiles {
 				if !slices.Contains(entries, name+"/"+path) {
 					t.Errorf("%s is missing from %s", path, archive)
 				}

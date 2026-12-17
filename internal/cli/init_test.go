@@ -128,9 +128,7 @@ func TestInitPrintsEntriesForManualGitignoreUpdate(t *testing.T) {
 	out := command(t, root, "init", "--agent", "both")
 	assertIncludes(t, out, "add any missing entries below to .gitignore", "/.agents/skills/\n/.claude/skills/\n"+runtimeIgnore+"/AGENTS.override.md\n/CLAUDE.md\n")
 	assertExcludes(t, out, "--gitignore", "--force")
-	absent(t, root, gitignoreFilename)
-	absent(t, root, stateFilename)
-	absent(t, root, lockFilename)
+	absent(t, root, gitignoreFilename, stateFilename, lockFilename)
 }
 
 func TestInitRoundTripsPathsWithTOMLControlCharacters(t *testing.T) {

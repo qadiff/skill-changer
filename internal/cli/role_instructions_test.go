@@ -69,8 +69,7 @@ func TestRoleInstructionSelection(t *testing.T) {
 	check("Audit for Codex\n", "Audit for Claude\n", "codex", "writer")
 	check("Shared rules\r\n", shared, "review")
 	command(t, root, "unload")
-	absent(t, root, folderAgents)
-	absent(t, root, claudeFilename)
+	absent(t, root, folderAgents, claudeFilename)
 }
 
 func TestRoleFilesOverrideLegacyDefaults(t *testing.T) {

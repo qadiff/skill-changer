@@ -84,8 +84,7 @@ func TestRoleDirectoryWithoutSkillLibrary(t *testing.T) {
 	requireContents(t, root, claudeFilename, "Personal")
 	assertIncludes(t, readTestFile(t, root, overrideAgents), "Implement", "Extra rules")
 	command(t, root, "load", "empty")
-	absent(t, root, folderAgents)
-	absent(t, root, overrideAgents)
+	absent(t, root, folderAgents, overrideAgents)
 	command(t, root, "unload")
 	requireTreeUnchanged(t, root, before)
 }
@@ -127,8 +126,7 @@ func TestRoleDirectoryLinksEditTheSource(t *testing.T) {
 		requireContents(t, root, ".skill-changer/review/"+name, "Edited\n")
 	}
 	command(t, root, "unload")
-	absent(t, root, folderAgents)
-	absent(t, root, claudeFilename)
+	absent(t, root, folderAgents, claudeFilename)
 }
 
 func TestProtectRoleDirectories(t *testing.T) {

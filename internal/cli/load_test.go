@@ -22,9 +22,8 @@ func TestLoadSwitchesRolesAndKeepsFolderInstructions(t *testing.T) {
 
 	writeTestFile(t, root, overrideAgents, first+"\nFolder note added after load.\n")
 	command(t, root, "load", "implement", "backend", "db-debug")
-	absent(t, root, ".skill/code-review")
-	absent(t, root, ".skill/review-checklist.md")
-	readTestFile(t, root, ".skill/db-debug/SKILL.md")
+	absent(t, root, ".skill/code-review", ".skill/review-checklist.md")
+	requireContents(t, root, ".skill/db-debug/SKILL.md", "DB debug skill\n")
 	requireContents(t, root, ".skill/personal/SKILL.md", "Handwritten\n")
 	final := readTestFile(t, root, overrideAgents)
 	assertIncludes(t, final, "Run pnpm test.", "Implement the change.", "Folder note added after load.")
@@ -44,7 +43,7 @@ func TestLoadLinksByDefaultAndMigratesBetweenModes(t *testing.T) {
 	if err := os.CopyFS(shared, os.DirFS(filepath.Join(root, "library"))); err != nil {
 		t.Fatal(err)
 	}
-	linkedConfig := replaceSetting(t, defaultTestConfig, `source = "library"`, fmt.Sprintf("source = %q", filepath.ToSlash(shared)))
+	linkedConfig := replaceOnce(t, defaultTestConfig, `source = "library"`, fmt.Sprintf("source = %q", filepath.ToSlash(shared)))
 	writeTestFile(t, root, configFilename, linkedConfig)
 
 	command(t, root, "load", "review")
@@ -83,8 +82,7 @@ func TestLoadLinksByDefaultAndMigratesBetweenModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	command(t, root, "load", "implement")
-	absent(t, root, ".skill/code-review")
-	absent(t, root, ".skill/review-checklist.md")
+	absent(t, root, ".skill/code-review", ".skill/review-checklist.md")
 	requireContents(t, shared, "archived/SKILL.md", "Another library edit\n")
 	requireContents(t, root, ".skill/implement/SKILL.md", "Implement skill\n")
 	command(t, root, "unload")
@@ -135,12 +133,11 @@ func TestLoadRejectsMissingOrUnknownRoles(t *testing.T) {
 }
 
 func TestLoadAcceptsEquivalentSkillSources(t *testing.T) {
-	root := testProject(t)
-	symlinkTest(t, filepath.Join(root, "library/backend/references"), filepath.Join(root, "library/alias"))
-	writeTestFile(t, root, configFilename, testConfig+`
+	root := testProjectWithConfig(t, testConfig+`
 [roles.references]
 skills = ["backend/references/notes.md", "alias/notes.md"]
 `)
+	symlinkTest(t, filepath.Join(root, "library/backend/references"), filepath.Join(root, "library/alias"))
 
 	out := command(t, root, "load", "references")
 	assertIncludes(t, out, "(1 managed items)")
@@ -159,7 +156,7 @@ func TestLoadRejectsSkillSourceScheduledForUpdate(t *testing.T) {
 	command(t, root, "load", "review")
 	const original = "# Existing Claude instructions\n"
 	writeTestFile(t, root, claudeFilename, original)
-	cfg := replaceSetting(t, testConfig, `source = "library"`, `source = "."`) + `
+	cfg := replaceOnce(t, testConfig, `source = "library"`, `source = "."`) + `
 [roles.copy]
 skills = ["CLAUDE.md"]
 `
@@ -187,7 +184,7 @@ func TestLoadReconcilesChangesToSkillTarget(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := testProjectWithConfig(t, fmt.Sprintf("target = %q\n%s", tc.previous, testConfig))
 			command(t, root, "load", "backend")
-			cfg := replaceSetting(t, testConfig, `source = "library"`, fmt.Sprintf("source = %q", tc.source))
+			cfg := replaceOnce(t, testConfig, `source = "library"`, fmt.Sprintf("source = %q", tc.source))
 			writeTestFile(t, root, configFilename, fmt.Sprintf("target = %q\n%s", tc.target, cfg))
 
 			if tc.conflict {
@@ -273,9 +270,7 @@ func TestConcurrentLoadsLeaveOneCompleteRoleApplied(t *testing.T) {
 		assertIncludes(t, guidance, "Implement the change.")
 		assertExcludes(t, guidance, "Report review findings.")
 		requireContents(t, root, ".skill/implement/SKILL.md", "Implement skill\n")
-		absent(t, root, ".skill/backend")
-		absent(t, root, ".skill/code-review")
-		absent(t, root, ".skill/review-checklist.md")
+		absent(t, root, ".skill/backend", ".skill/code-review", ".skill/review-checklist.md")
 	default:
 		t.Fatalf("unexpected applied role %q", status.Roles[0])
 	}
@@ -365,9 +360,7 @@ func TestUnloadRemovesManagedFilesAndPreservesUserEdits(t *testing.T) {
 
 	out := command(t, root, "unload")
 	assertIncludes(t, out, "Unloaded in ", "(6 managed items removed)")
-	absent(t, root, ".agents/skills/code-review")
-	absent(t, root, ".claude/skills/code-review")
-	absent(t, root, overrideAgents)
+	absent(t, root, ".agents/skills/code-review", ".claude/skills/code-review", overrideAgents)
 	requireContents(t, root, ".agents/skills/personal/SKILL.md", "Keep me\n")
 	requireContents(t, root, claudeFilename, "# Project Claude Notes\n")
 	requireStatusRow(t, command(t, root, "status"), root, "(none)", 0)
@@ -393,8 +386,5 @@ func TestUnloadWorksWithoutConfig(t *testing.T) {
 	command(t, root, "load", "backend")
 	removeTestFile(t, root, configFilename)
 	command(t, root, "unload")
-	absent(t, root, ".skill/backend")
-	absent(t, root, overrideAgents)
-	absent(t, root, claudeFilename)
-	absent(t, root, stateFilename)
+	absent(t, root, ".skill/backend", overrideAgents, claudeFilename, stateFilename)
 }

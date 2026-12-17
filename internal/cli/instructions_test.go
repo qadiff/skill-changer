@@ -84,7 +84,7 @@ func TestInstructionsMergeOverlapAndScopeRoleEdits(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "review")
 	current := readTestFile(t, root, overrideAgents)
-	writeTestFile(t, root, overrideAgents, strings.Replace(current, "Report review findings.", "Report review findings with evidence.", 1))
+	writeTestFile(t, root, overrideAgents, replaceOnce(t, current, "Report review findings.", "Report review findings with evidence."))
 	writeTestFile(t, root, "instructions/common.md", "# Common\n\nRun npm run verify.\n\nKeep examples current.\n\nUse updated tools.\n")
 	out := command(t, root, "load", "implement")
 	assertIncludes(t, out, "Kept worktree changes in folder AGENTS.md")
@@ -126,7 +126,7 @@ func TestUnloadRecoversInstructionsWithoutState(t *testing.T) {
 
 	root := testProject(t)
 	writeTestFile(t, root, claudeFilename, "Personal instructions.\n"+claudeImportBlock)
-	edited := strings.Replace(guidance, "Report review findings.", "Cite evidence.", 1)
+	edited := replaceOnce(t, guidance, "Report review findings.", "Cite evidence.")
 	writeTestFile(t, root, overrideAgents, edited+"\nLocal note.\n")
 
 	command(t, root, "unload")
@@ -186,10 +186,9 @@ func TestUnloadKeepsOverrideEditedBeforeStaging(t *testing.T) {
 }
 
 func TestLoadCombinesRuleDirectoryAndClaudeImport(t *testing.T) {
-	root := testProject(t)
-	cfg := replaceSetting(t, testConfig, `agents_base = "instructions/common.md"`, `agents_base = "rules"
+	cfg := replaceOnce(t, testConfig, `agents_base = "instructions/common.md"`, `agents_base = "rules"
 claude = true`)
-	writeTestFile(t, root, configFilename, cfg)
+	root := testProjectWithConfig(t, cfg)
 	writeTestFile(t, root, "rules/AGENTS.md", "Shared overview.\n")
 	writeTestFile(t, root, "rules/00-core.md", "Shared core.\n")
 	writeTestFile(t, root, "rules/other.md", "Shared architecture.\n")
@@ -216,7 +215,7 @@ claude = true`)
 	assertExcludes(t, readTestFile(t, root, overrideAgents), "Report review findings.")
 	requireContents(t, root, claudeFilename, claudeNotes+"\r\n"+claudeImportBlockCRLF)
 
-	writeTestFile(t, root, configFilename, replaceSetting(t, cfg, "claude = true", "claude = false"))
+	writeTestFile(t, root, configFilename, replaceOnce(t, cfg, "claude = true", "claude = false"))
 	command(t, root, "load", "implement")
 	requireContents(t, root, claudeFilename, claudeNotes)
 }
@@ -263,29 +262,25 @@ func TestLoadRejectsGeneratedClaudeFileAsInstructionSource(t *testing.T) {
 		{"role instructions", "instructions/review.md", `role "review" instructions`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
-			cfg := "claude = true\n" + replaceSetting(t, testConfig, tc.source, claudeFilename)
-			writeTestFile(t, root, configFilename, cfg)
+			cfg := "claude = true\n" + replaceOnce(t, testConfig, tc.source, claudeFilename)
+			root := testProjectWithConfig(t, cfg)
 			writeTestFile(t, root, claudeFilename, "Local guidance.\n")
 
 			requireCommandError(t, root, tc.context+": instruction source overlaps generated files", "load", "review")
 			requireContents(t, root, claudeFilename, "Local guidance.\n")
-			absent(t, root, overrideAgents)
-			absent(t, root, stateFilename)
+			absent(t, root, overrideAgents, stateFilename)
 		})
 	}
 }
 
 func TestLoadRequiresRoleInstructionsToBeAFile(t *testing.T) {
-	root := testProject(t)
 	cfg := strings.NewReplacer(
 		"instructions/common.md", "instructions",
 		"instructions/review.md", "instructions",
 	).Replace(testConfig)
-	writeTestFile(t, root, configFilename, cfg)
+	root := testProjectWithConfig(t, cfg)
 	requireCommandError(t, root, `role "review" instructions: expected a regular instruction file`, "load", "review")
-	absent(t, root, overrideAgents)
-	absent(t, root, stateFilename)
+	absent(t, root, overrideAgents, stateFilename)
 }
 
 func TestLoadAndUnloadRejectInvalidOverride(t *testing.T) {
@@ -298,8 +293,9 @@ func TestLoadAndUnloadRejectInvalidOverride(t *testing.T) {
 			root := testProject(t)
 			command(t, root, "load", "review")
 			current := readTestFile(t, root, overrideAgents)
-			writeTestFile(t, root, overrideAgents, strings.Replace(current, tc.old, tc.replacement, 1))
+			writeTestFile(t, root, overrideAgents, replaceOnce(t, current, tc.old, tc.replacement))
 
+			requireStatusVerification(t, root, verificationError(overrideAgents, "invalid_instructions"))
 			requireUnchangedAfterError(t, root, tc.message, "load", "implement")
 			requireUnchangedAfterError(t, root, tc.message, "unload")
 		})
@@ -317,7 +313,7 @@ instructions = "instructions/implement.md"
 `)
 			command(t, root, "load", "review")
 			override := readTestFile(t, root, overrideAgents)
-			edited := strings.Replace(override, "Report review findings.", "Cite evidence.", 1)
+			edited := replaceOnce(t, override, "Report review findings.", "Cite evidence.")
 			writeTestFile(t, root, overrideAgents, edited+"\nPersonal note.\n")
 			removeTestFile(t, root, stateFilename)
 

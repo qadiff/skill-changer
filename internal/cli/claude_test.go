@@ -48,15 +48,16 @@ func TestPlanClaudeImportPreservesExistingBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			want := tc.body + tc.separator + strings.ReplaceAll(claudeImportBlock, "\n", tc.newline)
 			wantState := claudeImportState{Line: claudeImportLine, Separator: tc.separator}
-			body, state, err := planClaudeImport(tc.body, claudeImportLine, true, nil)
-			if err != nil || body != want || state == nil || *state != wantState {
-				t.Fatalf("add import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, want, wantState)
+			body := tc.body
+			var state *claudeImportState
+			for _, step := range []string{"add", "reapply"} {
+				var err error
+				body, state, err = planClaudeImport(body, claudeImportLine, true, state)
+				if err != nil || body != want || state == nil || *state != wantState {
+					t.Fatalf("%s import = %q, state = %#v, error = %v, want %q and %#v", step, body, state, err, want, wantState)
+				}
 			}
-			body, state, err = planClaudeImport(body, claudeImportLine, true, state)
-			if err != nil || body != want || state == nil || *state != wantState {
-				t.Fatalf("reapply import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, want, wantState)
-			}
-			body, state, err = planClaudeImport(body, "", true, state)
+			body, state, err := planClaudeImport(body, "", true, state)
 			if err != nil || body != tc.body || state != nil {
 				t.Fatalf("remove import = %q, state = %#v, error = %v, want %q", body, state, err, tc.body)
 			}

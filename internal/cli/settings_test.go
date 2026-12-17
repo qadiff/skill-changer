@@ -278,7 +278,7 @@ func TestLoadRejectsSettingsUpdateToAnInstructionSource(t *testing.T) {
 	const existing = "{\"existing\":true}\n"
 	writeTestFile(t, root, ".mcp.json", existing)
 	writeTestFile(t, root, "defaults", `{"additional":true}`)
-	cfg := replaceSetting(t, testConfig, `"instructions/implement.md"`, `".mcp.json"`)
+	cfg := replaceOnce(t, testConfig, `"instructions/implement.md"`, `".mcp.json"`)
 	writeTestFile(t, root, configFilename, cfg+"\n[settings]\n'.mcp.json' = 'defaults'\n")
 	requireUnchangedAfterError(t, root, `settings destination ".mcp.json" overlaps instruction source`, "load", "implement")
 
@@ -292,7 +292,7 @@ func TestLoadUpdatesSettingsBesideSharedInstructions(t *testing.T) {
 	root := testProject(t)
 	writeTestFile(t, root, ".codex/guidance.md", "Shared Codex guidance.\n")
 	writeTestFile(t, root, "defaults", "enabled = true\n")
-	cfg := replaceSetting(t, testConfig, `"instructions/common.md"`, `".codex"`)
+	cfg := replaceOnce(t, testConfig, `"instructions/common.md"`, `".codex"`)
 	writeTestFile(t, root, configFilename, cfg+"\n[settings]\n'.codex/config.toml' = 'defaults'\n")
 
 	command(t, root, "load", "review")

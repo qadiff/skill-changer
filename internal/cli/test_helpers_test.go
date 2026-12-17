@@ -38,14 +38,13 @@ func readTestState(t *testing.T, root *os.Root) loadState {
 	return state
 }
 
-// Fail at fixture setup if the setting was renamed or is no longer unique.
-func replaceSetting(t *testing.T, config, old, replacement string) string {
+// Fail at setup if the fixture no longer contains the intended edit.
+func replaceOnce(t *testing.T, text, old, replacement string) string {
 	t.Helper()
-	before, after, found := strings.Cut(config, old)
-	if !found || strings.Contains(after, old) {
-		t.Fatalf("expected exactly one %q in test configuration:\n%s", old, config)
+	if strings.Count(text, old) != 1 {
+		t.Fatalf("expected exactly one %q in fixture:\n%s", old, text)
 	}
-	return before + replacement + after
+	return strings.Replace(text, old, replacement, 1)
 }
 
 func writeTestFile(t *testing.T, root, name, content string) {
@@ -107,10 +106,12 @@ func requireFilePermissions(t *testing.T, path string, want fs.FileMode) {
 	}
 }
 
-func absent(t *testing.T, root, name string) {
+func absent(t *testing.T, root string, names ...string) {
 	t.Helper()
-	if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected %s to be absent, got %v", name, err)
+	for _, name := range names {
+		if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %s to be absent, got %v", name, err)
+		}
 	}
 }
 

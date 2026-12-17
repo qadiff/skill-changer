@@ -121,7 +121,7 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 	writeTestFile(t, root, claudeFilename, "My notes\r\n"+claudeImportBlockCRLF)
 	requireStatusVerification(t, root)
 
-	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Report review findings.", "Local review instructions.", 1))
+	writeTestFile(t, root, overrideAgents, replaceOnce(t, override, "Report review findings.", "Local review instructions."))
 	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "modified_instructions", Severity: "advisory"})
 	out := verifyStatus(t, root, errVerificationFailed)
@@ -163,8 +163,8 @@ func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "review")
 	override := readTestFile(t, root, overrideAgents)
-	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Report review findings.", "Local review instructions.", 1))
-	config := replaceSetting(t, testConfig, "instructions = \"instructions/review.md\"\n", "")
+	writeTestFile(t, root, overrideAgents, replaceOnce(t, override, "Report review findings.", "Local review instructions."))
+	config := replaceOnce(t, testConfig, "instructions = \"instructions/review.md\"\n", "")
 	writeTestFile(t, root, configFilename, config)
 	command(t, root, "load", "review")
 
@@ -172,7 +172,7 @@ func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
 	override = readTestFile(t, root, overrideAgents)
 	assertExcludes(t, override, "Local review instructions.")
 	requireStatusVerification(t, root)
-	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Keep examples current.", "Local common instructions.", 1))
+	writeTestFile(t, root, overrideAgents, replaceOnce(t, override, "Keep examples current.", "Local common instructions."))
 	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "modified_instructions", Severity: "advisory"})
 }

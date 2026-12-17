@@ -146,9 +146,7 @@ func TestRecoveryPreservesLaterEdits(t *testing.T) {
 			requireContents(t, root, tx.backupPath(0), "previous")
 
 			writeTestFile(t, root, tc.path, tc.installed)
-			if err := recoverTransaction(tx.root); err != nil {
-				t.Fatal(err)
-			}
+			requireRecovery(t, tx)
 			requireContents(t, root, ".skill/owned.md", "previous")
 			absent(t, root, ".skill/other.md")
 		})
@@ -182,12 +180,9 @@ func TestRecoveryDoesNotDiscardUnverifiableInstall(t *testing.T) {
 	if err := tx.root.Rename(tx.changes[0].Path, "personal.md"); err != nil {
 		t.Fatal(err)
 	}
-	if err := recoverTransaction(tx.root); err != nil {
-		t.Fatal(err)
-	}
+	requireRecovery(t, tx)
 	requireContents(t, root, "personal.md", "later changes")
 	requireContents(t, root, ".skill/owned.md", "previous")
-	absent(t, root, pendingDirectory)
 }
 
 func TestRecoveryResumesInterruptedFileLinks(t *testing.T) {
@@ -212,11 +207,8 @@ func TestRecoveryResumesInterruptedFileLinks(t *testing.T) {
 				}
 				t.Fatal(err)
 			}
-			if err := recoverTransaction(tx.root); err != nil {
-				t.Fatal(err)
-			}
+			requireRecovery(t, tx)
 			requireContents(t, tx.root.Name(), item.Path, "previous")
-			absent(t, tx.root.Name(), pendingDirectory)
 		})
 	}
 }
@@ -228,7 +220,8 @@ func requireCommitRollback(t *testing.T, tx *transaction, want error) {
 	if err := tx.commit(); !errors.Is(err, want) {
 		t.Fatalf("commit returned %v, want %v", err, want)
 	}
-	requireRollback(t, path, before)
+	requireTreeUnchanged(t, filepath.Join(path, ".skill"), before)
+	absent(t, path, pendingDirectory, finishedDirectory)
 }
 
 func TestRecoveryResumesAnInterruptedRollback(t *testing.T) {
@@ -243,13 +236,9 @@ func TestRecoveryResumesAnInterruptedRollback(t *testing.T) {
 	absent(t, path, ".skill/other.md")
 	writeTestFile(t, path, ".skill/other.md", "independent worktree file")
 
-	if err := recoverTransaction(tx.root); err != nil {
-		t.Fatal(err)
-	}
+	requireRecovery(t, tx)
 	requireContents(t, path, ".skill/owned.md", "previous")
 	requireContents(t, path, ".skill/other.md", "independent worktree file")
-	absent(t, path, pendingDirectory)
-	absent(t, path, finishedDirectory)
 }
 
 func TestRecoveryRestoresManagedSkillLinks(t *testing.T) {
@@ -306,10 +295,8 @@ func TestRecoveryRejectsSymlinkInDestinationPath(t *testing.T) {
 			if err := tx.root.Rename("moved-skills", ".skill"); err != nil {
 				t.Fatal(err)
 			}
-			if err := recoverTransaction(tx.root); err != nil {
-				t.Fatal(err)
-			}
-			requireRollback(t, root, before)
+			requireRecovery(t, tx)
+			requireTreeUnchanged(t, filepath.Join(root, ".skill"), before)
 			requireContents(t, root, "personal/owned.md", "Independent file")
 		})
 	}
@@ -323,7 +310,6 @@ func interruptAfterBackup(t *testing.T, tx *transaction) {
 	}
 }
 
-// Leave the journal in place to simulate an interruption before commit finishes.
 func requireSingleStagedFile(t *testing.T, tx *transaction, want string) {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(tx.root.Name(), tx.dir))
@@ -336,14 +322,21 @@ func requireSingleStagedFile(t *testing.T, tx *transaction, want string) {
 	requireContents(t, tx.root.Name(), filepath.Join(tx.dir, entries[0].Name()), want)
 }
 
-func requireRecoveredTree(t *testing.T, tx *transaction, before map[string]treeEntry) {
+func requireRecovery(t *testing.T, tx *transaction) {
 	t.Helper()
 	if err := recoverTransaction(tx.root); err != nil {
 		t.Fatal(err)
 	}
+	absent(t, tx.root.Name(), pendingDirectory, finishedDirectory)
+}
+
+func requireRecoveredTree(t *testing.T, tx *transaction, before map[string]treeEntry) {
+	t.Helper()
+	requireRecovery(t, tx)
 	requireTreeUnchanged(t, tx.root.Name(), before)
 }
 
+// Leave the journal in place to simulate an interruption before commit finishes.
 func installTestChanges(t *testing.T, tx *transaction, count int) {
 	t.Helper()
 	if err := tx.publishJournal(); err != nil {
@@ -354,11 +347,4 @@ func installTestChanges(t *testing.T, tx *transaction, count int) {
 			t.Fatalf("apply test change %d: %v", i, err)
 		}
 	}
-}
-
-func requireRollback(t *testing.T, root string, before map[string]treeEntry) {
-	t.Helper()
-	requireTreeUnchanged(t, filepath.Join(root, ".skill"), before)
-	absent(t, root, pendingDirectory)
-	absent(t, root, finishedDirectory)
 }
