@@ -19,7 +19,13 @@ type tomlSettingsTable struct {
 	children   map[string]*tomlSettingsTable
 }
 
+type tomlSettingsPlan struct {
+	current []byte
+	edits   []tomlSettingsEdit
+}
+
 type tomlSettingsEdit struct {
+	prefix      string // Already supplied by the enclosing table or inline table.
 	offset      int
 	header      string
 	inline      bool
@@ -32,52 +38,56 @@ func insertTOMLSettings(current []byte, missing map[string]any) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	var edits []*tomlSettingsEdit
-	if err := root.addSettings(missing, "", "", len(current), nil, &edits); err != nil {
+	plan := tomlSettingsPlan{current: current}
+	if err := plan.add(root, missing, "", nil); err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(edits, func(a, b *tomlSettingsEdit) int {
-		if a.offset == b.offset {
-			// An assignment at EOF belongs before any new table header.
-			return cmp.Compare(a.header, b.header)
-		}
-		return cmp.Compare(a.offset, b.offset)
-	})
+	merged := plan.apply()
+	if _, err := settingsTOML.decode(merged); err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
 
+func (plan tomlSettingsPlan) apply() []byte {
+	current := plan.current
+	slices.SortStableFunc(plan.edits, func(a, b tomlSettingsEdit) int {
+		// An assignment at EOF belongs before any new table header.
+		return cmp.Or(cmp.Compare(a.offset, b.offset), cmp.Compare(a.header, b.header))
+	})
 	newline := "\n"
 	if i := bytes.IndexByte(current, '\n'); i > 0 && current[i-1] == '\r' {
 		newline = "\r\n"
 	}
 	var result bytes.Buffer
 	previous := 0
-	for _, edit := range edits {
+	for _, edit := range plan.edits {
 		result.Write(current[previous:edit.offset])
 		previous = edit.offset
-		if edit.inline {
-			result.WriteString(strings.Join(edit.assignments, ", "))
-			if edit.hasEntries {
-				result.WriteByte(',')
-				if !strings.ContainsRune(" \t\r\n", rune(current[edit.offset])) {
-					result.WriteByte(' ')
-				}
-			}
-			continue
-		}
-		if data := result.Bytes(); len(data) > 0 && data[len(data)-1] != '\n' {
-			result.WriteString(newline)
-		}
-		if edit.header != "" {
-			result.WriteString("[" + edit.header + "]" + newline)
-		}
-		result.WriteString(strings.Join(edit.assignments, newline) + newline)
+		edit.writeTo(&result, current, newline)
 	}
 	result.Write(current[previous:])
+	return result.Bytes()
+}
 
-	merged := result.Bytes()
-	if _, err := settingsTOML.decode(merged); err != nil {
-		return nil, err
+func (edit tomlSettingsEdit) writeTo(result *bytes.Buffer, current []byte, newline string) {
+	if edit.inline {
+		result.WriteString(strings.Join(edit.assignments, ", "))
+		if edit.hasEntries {
+			result.WriteByte(',')
+			if !strings.ContainsRune(" \t\r\n", rune(current[edit.offset])) {
+				result.WriteByte(' ')
+			}
+		}
+		return
 	}
-	return merged, nil
+	if data := result.Bytes(); len(data) > 0 && data[len(data)-1] != '\n' {
+		result.WriteString(newline)
+	}
+	if edit.header != "" {
+		result.WriteString("[" + edit.header + "]" + newline)
+	}
+	result.WriteString(strings.Join(edit.assignments, newline) + newline)
 }
 
 func indexTOMLSettings(current []byte) (*tomlSettingsTable, error) {
@@ -150,40 +160,42 @@ func (t *tomlSettingsTable) indexValue(parser *unstable.Parser, node *unstable.N
 	}
 }
 
-func (t *tomlSettingsTable) addSettings(missing map[string]any, fullPath, dottedPath string, eof int, edit *tomlSettingsEdit, edits *[]*tomlSettingsEdit) error {
+// Dotted keys share their parent's insertion point. All other tables
+// collect a separate edit at their own position in the original document.
+func (plan *tomlSettingsPlan) add(t *tomlSettingsTable, missing map[string]any, path string, edit *tomlSettingsEdit) error {
 	newEdit := t.kind != unstable.KeyValue
 	if newEdit {
 		edit = &tomlSettingsEdit{
-			offset: t.offset, inline: t.kind == unstable.InlineTable, hasEntries: t.hasEntries,
+			prefix: path, offset: t.offset,
+			inline: t.kind == unstable.InlineTable, hasEntries: t.hasEntries,
 		}
 		if t.kind == unstable.Invalid {
 			// A table created implicitly by a child header can be declared later.
-			edit.offset = eof
-			edit.header = strings.TrimSuffix(fullPath, ".")
+			edit.offset = len(plan.current)
+			edit.header = strings.TrimSuffix(path, ".")
 		}
-		dottedPath = ""
 	}
 	for _, key := range sortedKeys(missing) {
 		value := missing[key]
 		if child := t.children[key]; child != nil {
 			children, ok := value.(map[string]any)
 			if !ok || child.kind == unstable.ArrayTable {
-				return fmt.Errorf("cannot add TOML settings at %s%s", fullPath, child.key)
+				return fmt.Errorf("cannot add TOML settings at %s%s", path, child.key)
 			}
-			if err := child.addSettings(children, fullPath+child.key+".", dottedPath+child.key+".", eof, edit, edits); err != nil {
+			if err := plan.add(child, children, path+child.key+".", edit); err != nil {
 				return err
 			}
 			continue
 		}
 		var assignment strings.Builder
-		assignment.WriteString(dottedPath)
+		assignment.WriteString(strings.TrimPrefix(path, edit.prefix))
 		if err := toml.NewEncoder(&assignment).SetTablesInline(true).Encode(map[string]any{key: value}); err != nil {
 			return err
 		}
 		edit.assignments = append(edit.assignments, strings.TrimSuffix(assignment.String(), "\n"))
 	}
 	if newEdit && len(edit.assignments) != 0 {
-		*edits = append(*edits, edit)
+		plan.edits = append(plan.edits, *edit)
 	}
 	return nil
 }

@@ -66,9 +66,8 @@ command = 'keep'`,
 
 func testSettingsProject(t *testing.T, path, defaults string) string {
 	t.Helper()
-	root := testProject(t)
+	root := testProjectWithConfig(t, testConfig+fmt.Sprintf("\n[settings]\n%q = 'defaults'\n", path))
 	writeTestFile(t, root, "defaults", defaults)
-	writeTestFile(t, root, configFilename, testConfig+fmt.Sprintf("\n[settings]\n%q = 'defaults'\n", path))
 	return root
 }
 
@@ -101,15 +100,14 @@ func TestInvalidSettingsLeaveLoadUnapplied(t *testing.T) {
 		{"incomplete object", `{"x":`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
-			writeTestFile(t, root, lockFilename, "")
-			writeTestFile(t, root, "good", `{}`)
-			writeTestFile(t, root, "bad", tc.data)
-			writeTestFile(t, root, configFilename, testConfig+`
+			root := testProjectWithConfig(t, testConfig+`
 [settings]
 ".claude/settings.json" = "good"
 ".mcp.json" = "bad"
 `)
+			writeTestFile(t, root, lockFilename, "")
+			writeTestFile(t, root, "good", `{}`)
+			writeTestFile(t, root, "bad", tc.data)
 			requireUnchangedAfterError(t, root, "invalid settings source", "load", "review")
 		})
 	}
@@ -180,6 +178,22 @@ timeout = 2
 `,
 		},
 		{
+			name: "nested dotted keys relative to a quoted table",
+			defaults: `["a.b".child]
+extra = 2
+["a.b".child.nested]
+extra = 3
+`,
+			existing: `["a.b"]
+child.nested.keep = 1 # retain
+`,
+			want: `["a.b"]
+child.nested.keep = 1 # retain
+child.extra = 2
+child.nested.extra = 3
+`,
+		},
+		{
 			name: "array of tables",
 			defaults: `[tools.settings]
 enabled = true
@@ -234,11 +248,10 @@ func TestLoadRejectsOverlappingSettings(t *testing.T) {
 		{"settings source", ".skill", ".mcp.json", "overlaps managed output"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
+			cfg := fmt.Sprintf("target = %q\n%s\n[settings]\n\".mcp.json\" = %q\n", tc.target, testConfig, tc.defaults)
+			root := testProjectWithConfig(t, cfg)
 			writeTestFile(t, root, lockFilename, "")
 			writeTestFile(t, root, tc.defaults, "{}")
-			cfg := fmt.Sprintf("target = %q\n%s\n[settings]\n\".mcp.json\" = %q\n", tc.target, testConfig, tc.defaults)
-			writeTestFile(t, root, configFilename, cfg)
 			requireUnchangedAfterError(t, root, tc.message, "load", "review")
 		})
 	}
