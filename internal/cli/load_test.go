@@ -253,7 +253,7 @@ func TestLoadKeepsLocalPermissionChanges(t *testing.T) {
 func TestConcurrentLoadsLeaveOneCompleteRoleApplied(t *testing.T) {
 	root := testProject(t)
 	runConcurrently(t, root, []string{"load", "review"}, []string{"load", "implement"})
-	status := readStatusJSON(t, root)
+	status := singleStatus(t, command(t, root, "status", "--json"))
 	if len(status.Roles) != 1 {
 		t.Fatalf("expected one applied role, got %q", status.Roles)
 	}

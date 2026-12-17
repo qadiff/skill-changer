@@ -198,14 +198,14 @@ func (v *statusVerification) verifyClaude(root *os.Root, line string) {
 
 func (v *statusVerification) write(stdout io.Writer, worktree string) error {
 	if v.OK {
-		_, err := fmt.Fprintln(stdout, "Verification passed for", statusCell(worktree))
+		_, err := fmt.Fprintln(stdout, "Verification passed for", tableCell(worktree))
 		return err
 	}
-	if _, err := fmt.Fprintln(stdout, "Verification found discrepancies in", statusCell(worktree)); err != nil {
+	if _, err := fmt.Fprintln(stdout, "Verification found discrepancies in", tableCell(worktree)); err != nil {
 		return err
 	}
 	for _, issue := range v.Issues {
-		if _, err := fmt.Fprintf(stdout, "  [%s] %s — %s\n", issue.Severity, statusCell(issue.Path), statusCell(issue.Message)); err != nil {
+		if _, err := fmt.Fprintf(stdout, "  [%s] %s — %s\n", issue.Severity, tableCell(issue.Path), tableCell(issue.Message)); err != nil {
 			return err
 		}
 	}

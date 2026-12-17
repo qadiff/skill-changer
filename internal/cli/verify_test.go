@@ -20,8 +20,8 @@ func TestStatusVerifyCopiedSkills(t *testing.T) {
 	writeTestFile(t, root, configFilename, "configuration changed after load")
 	before := treeSnapshot(t, root)
 	requireStatusVerification(t, root,
-		verificationIssue{Path: ".skill/backend", Kind: "changed_skill", Severity: "error"},
-		verificationIssue{Path: ".skill/review-checklist.md", Kind: "missing_skill", Severity: "error"})
+		verificationError(".skill/backend", "changed_skill"),
+		verificationError(".skill/review-checklist.md", "missing_skill"))
 	requireTreeUnchanged(t, root, before)
 
 	out := command(t, root, "status", "--json")
@@ -34,7 +34,7 @@ func TestStatusVerifySkillPermissions(t *testing.T) {
 	command(t, root, "load", "backend")
 	toggleGroupWrite(t, filepath.Join(root, ".skill/backend/SKILL.md"))
 	requireStatusVerification(t, root,
-		verificationIssue{Path: ".skill/backend", Kind: "changed_skill", Severity: "error"})
+		verificationError(".skill/backend", "changed_skill"))
 }
 
 func TestStatusVerifyChecksEachTarget(t *testing.T) {
@@ -44,7 +44,7 @@ func TestStatusVerifyChecksEachTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := requireStatusVerification(t, root,
-		verificationIssue{Path: ".claude/skills/backend", Kind: "missing_skill", Severity: "error"})
+		verificationError(".claude/skills/backend", "missing_skill"))
 	if !slices.Equal(row.Skills, []string{"backend"}) {
 		t.Fatalf("unexpected skills %v", row.Skills)
 	}
@@ -68,9 +68,9 @@ func TestStatusVerifyLinks(t *testing.T) {
 	writeTestFile(t, filepath.Dir(unexpected), filepath.Base(unexpected), "Unrelated file\n")
 	symlinkTest(t, unexpected, filepath.Join(root, ".skill/review-checklist.md"))
 	requireStatusVerification(t, root,
-		verificationIssue{Path: ".skill/backend", Kind: "broken_link", Severity: "error"},
-		verificationIssue{Path: ".skill/code-review", Kind: "missing_skill", Severity: "error"},
-		verificationIssue{Path: ".skill/review-checklist.md", Kind: "wrong_link", Severity: "error"})
+		verificationError(".skill/backend", "broken_link"),
+		verificationError(".skill/code-review", "missing_skill"),
+		verificationError(".skill/review-checklist.md", "wrong_link"))
 }
 
 func TestStatusVerifyRoleLinksRequireFiles(t *testing.T) {
@@ -88,8 +88,8 @@ func TestStatusVerifyRoleLinksRequireFiles(t *testing.T) {
 	removeTestFile(t, root, claudeFilename)
 	writeTestFile(t, root, claudeFilename, "Claude\n")
 	requireStatusVerification(t, root,
-		verificationIssue{Path: folderAgents, Kind: "broken_link", Severity: "error"},
-		verificationIssue{Path: claudeFilename, Kind: "wrong_link", Severity: "error"})
+		verificationError(folderAgents, "broken_link"),
+		verificationError(claudeFilename, "wrong_link"))
 }
 
 func TestStatusVerifyRejectsSymlinkedParents(t *testing.T) {
@@ -108,7 +108,7 @@ func TestStatusVerifyRejectsSymlinkedParents(t *testing.T) {
 			}
 			symlinkTest(t, relocated, path)
 			requireStatusVerification(t, root,
-				verificationIssue{Path: ".skill/backend", Kind: tc.kind, Severity: "error"})
+				verificationError(".skill/backend", tc.kind))
 		})
 	}
 }
@@ -124,24 +124,20 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 	writeTestFile(t, root, overrideAgents, strings.Replace(override, "Report review findings.", "Local review instructions.", 1))
 	requireStatusVerification(t, root,
 		verificationIssue{Path: overrideAgents, Kind: "modified_instructions", Severity: "advisory"})
-	var stdout, stderr strings.Builder
-	err := run(root, []string{"status", "--verify"}, &stdout, &stderr, "")
-	if err == nil || stderr.Len() != 0 {
-		t.Fatalf("status --verify error = %v, stderr = %q", err, stderr.String())
-	}
-	assertIncludes(t, stdout.String(), "WORKTREE", "Verification found discrepancies", "[advisory] "+overrideAgents)
+	out := verifyStatus(t, root, errVerificationFailed)
+	assertIncludes(t, out, "WORKTREE", "Verification found discrepancies", "[advisory] "+overrideAgents)
 
 	writeTestFile(t, root, overrideAgents, override+endMarker+"\n")
 	writeTestFile(t, root, claudeFilename, claudeImportBegin+"\n")
 	requireStatusVerification(t, root,
-		verificationIssue{Path: overrideAgents, Kind: "invalid_instructions", Severity: "error"},
-		verificationIssue{Path: claudeFilename, Kind: "invalid_claude_import", Severity: "error"})
+		verificationError(overrideAgents, "invalid_instructions"),
+		verificationError(claudeFilename, "invalid_claude_import"))
 
 	removeTestFile(t, root, overrideAgents)
 	writeTestFile(t, root, claudeFilename, "My notes\n")
 	requireStatusVerification(t, root,
-		verificationIssue{Path: overrideAgents, Kind: "missing_instructions", Severity: "error"},
-		verificationIssue{Path: claudeFilename, Kind: "missing_claude_import", Severity: "error"})
+		verificationError(overrideAgents, "missing_instructions"),
+		verificationError(claudeFilename, "missing_claude_import"))
 }
 
 func TestStatusVerifyInstructionsOwnership(t *testing.T) {
@@ -194,7 +190,7 @@ func TestStatusVerifyLegacyInstructions(t *testing.T) {
 	requireStatusVerification(t, root)
 	removeTestFile(t, root, overrideAgents)
 	requireStatusVerification(t, root,
-		verificationIssue{Path: overrideAgents, Kind: "missing_instructions", Severity: "error"})
+		verificationError(overrideAgents, "missing_instructions"))
 }
 
 func TestStatusVerifyAllWorktrees(t *testing.T) {
@@ -206,7 +202,7 @@ func TestStatusVerifyAllWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows := verifyStatusJSON(t, root, true, "--all")
+	rows := decodeRows[worktreeStatus](t, verifyStatus(t, root, errVerificationFailed, "--json", "--all"))
 	if len(rows) != 2 {
 		t.Fatalf("status --all returned %d rows, want 2", len(rows))
 	}
@@ -219,31 +215,33 @@ func TestStatusVerifyAllWorktrees(t *testing.T) {
 	}
 	requireVerification(t, clean)
 	requireVerification(t, changed,
-		verificationIssue{Path: ".skill/code-review", Kind: "missing_skill", Severity: "error"})
+		verificationError(".skill/code-review", "missing_skill"))
 }
 
 func requireStatusVerification(t *testing.T, root string, want ...verificationIssue) worktreeStatus {
 	t.Helper()
-	rows := verifyStatusJSON(t, root, len(want) != 0)
-	if len(rows) != 1 {
-		t.Fatalf("expected one worktree, got %d", len(rows))
+	var wantErr error
+	if len(want) != 0 {
+		wantErr = errVerificationFailed
 	}
-	requireVerification(t, rows[0], want...)
-	return rows[0]
+	row := singleStatus(t, verifyStatus(t, root, wantErr, "--json"))
+	requireVerification(t, row, want...)
+	return row
 }
 
-func verifyStatusJSON(t *testing.T, root string, wantError bool, args ...string) []worktreeStatus {
+func verifyStatus(t *testing.T, root string, wantErr error, flags ...string) string {
 	t.Helper()
+	args := append([]string{"status", "--verify"}, flags...)
 	var out, stderr strings.Builder
-	err := run(root, append([]string{"status", "--verify", "--json"}, args...), &out, &stderr, "")
-	if (err != nil) != wantError || stderr.Len() != 0 {
-		t.Fatalf("status --verify --json %v error = %v, stderr = %q", args, err, stderr.String())
+	err := run(root, args, &out, &stderr, "")
+	if err != wantErr || stderr.Len() != 0 {
+		t.Fatalf("%v error = %v, want %v, stderr = %q, stdout = %q", args, err, wantErr, stderr.String(), out.String())
 	}
-	rows := decodeRows[worktreeStatus](t, out.String())
-	if len(rows) == 0 {
-		t.Fatal("status --verify --json returned no worktrees")
-	}
-	return rows
+	return out.String()
+}
+
+func verificationError(path, kind string) verificationIssue {
+	return verificationIssue{Path: path, Kind: kind, Severity: "error"}
 }
 
 func requireVerification(t *testing.T, row worktreeStatus, want ...verificationIssue) {

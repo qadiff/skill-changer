@@ -80,9 +80,8 @@ func TestStatusJSONFallsBackToFirstManagedTarget(t *testing.T) {
 	}
 }
 
-func readStatusJSON(t *testing.T, root string) worktreeStatus {
+func singleStatus(t *testing.T, out string) worktreeStatus {
 	t.Helper()
-	out := command(t, root, "status", "--json")
 	rows := decodeRows[worktreeStatus](t, out)
 	if len(rows) != 1 {
 		t.Fatalf("expected one status row, got %s", out)
@@ -98,7 +97,7 @@ func requireStatusJSON(t *testing.T, root string, want worktreeStatus) {
 	for i, target := range want.Targets {
 		want.Targets[i] = filepath.FromSlash(target)
 	}
-	if got := readStatusJSON(t, root); !reflect.DeepEqual(got, want) {
+	if got := singleStatus(t, command(t, root, "status", "--json")); !reflect.DeepEqual(got, want) {
 		t.Fatalf("status --json = %#v, want %#v", got, want)
 	}
 }

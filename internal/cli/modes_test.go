@@ -93,7 +93,7 @@ func TestCustomClaudeImport(t *testing.T) {
 	requireContents(t, root, claudeFilename, expected)
 	requireStatusVerification(t, root)
 	writeTestFile(t, root, claudeFilename, strings.Replace(expected, "@library", "@other", 1))
-	requireStatusVerification(t, root, verificationIssue{Path: claudeFilename, Kind: "invalid_claude_import", Severity: "error"})
+	requireStatusVerification(t, root, verificationError(claudeFilename, "invalid_claude_import"))
 	requireUnchangedAfterError(t, root, "malformed", "unload")
 	writeTestFile(t, root, claudeFilename, expected)
 	writeTestFile(t, root, configFilename, configWithClaudeMode(t, "copy"))
@@ -149,7 +149,7 @@ func TestInstructionCopiesProtectLocalFiles(t *testing.T) {
 			writeTestFile(t, root, file, "Personal\n")
 			requireUnchangedAfterError(t, root, "local changes", "load", "review")
 			requireUnchangedAfterError(t, root, "local changes", "unload")
-			requireStatusVerification(t, root, verificationIssue{Path: file, Kind: "changed_instructions", Severity: "error"})
+			requireStatusVerification(t, root, verificationError(file, "changed_instructions"))
 		})
 	}
 }
@@ -185,7 +185,7 @@ func TestVerifyMissingImportAndUnloadWithoutLibrary(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "library"), filepath.Join(root, "archive")); err != nil {
 		t.Fatal(err)
 	}
-	requireStatusVerification(t, root, verificationIssue{Path: claudeFilename, Kind: "broken_claude_import", Severity: "error"})
+	requireStatusVerification(t, root, verificationError(claudeFilename, "broken_claude_import"))
 	command(t, root, "unload")
 	absent(t, root, claudeFilename)
 	absent(t, root, folderAgents)
