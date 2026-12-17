@@ -261,7 +261,7 @@ func (p itemPlanner) prepareReplacement(item *change, input plannedItem, current
 		return "", err
 	}
 	if p.scope == digestContents {
-		sums, err := syncTargetTree.syncDigests(staged)
+		sums, err := syncStagedTree.syncDigests(staged)
 		item.NewDigest = sums.exact
 		return sums.portable, err
 	}

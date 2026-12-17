@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -12,23 +13,30 @@ import (
 	"unicode/utf8"
 )
 
-// Compare text with LF endings, but verify the exact bytes moved by a
-// transaction. The CRLF variant recognizes manifests written before LF
-// normalization when a checkout has converted those files to LF.
+// Sync compares LF-normalized text. Targets also need the exact bytes for
+// rollback and the CRLF variant for manifests written before normalization.
 type syncDigests struct {
 	portable string
 	exact    string
 	crlf     string
 }
 
-// Older manifests recorded the bytes before any checkout conversion.
 func (d syncDigests) matches(saved string) bool {
-	return saved == d.portable || saved == d.exact || saved == d.crlf
+	return saved != "" && (saved == d.portable || saved == d.exact || saved == d.crlf)
 }
 
 func (view treeView) syncDigests(path string) (syncDigests, error) {
-	portable, exact, crlf := sha256.New(), sha256.New(), sha256.New()
-	all := io.MultiWriter(portable, exact, crlf)
+	portable := sha256.New()
+	var exact, crlf hash.Hash
+	var all io.Writer = portable
+	switch view {
+	case syncStagedTree:
+		exact = sha256.New()
+		all = io.MultiWriter(portable, exact)
+	case syncTargetTree:
+		exact, crlf = sha256.New(), sha256.New()
+		all = io.MultiWriter(portable, exact, crlf)
+	}
 	err := view.walk(path, func(name, relative string, info fs.FileInfo) error {
 		relative = filepath.ToSlash(relative)
 		if info.IsDir() {
@@ -40,11 +48,11 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 			return err
 		}
 		defer file.Close()
-		// Stream binary assets without buffering the entire file.
 		var buf bytes.Buffer
 		if _, err := io.CopyN(&buf, file, 8192); err != nil && err != io.EOF {
 			return err
 		}
+		// Stream binary assets without buffering the entire file.
 		if bytes.IndexByte(buf.Bytes(), 0) >= 0 {
 			writeFileHeader(all, relative, 0, info.Size())
 			_, err = io.Copy(all, io.MultiReader(&buf, file))
@@ -54,28 +62,31 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 			return err
 		}
 		data := buf.Bytes()
-		write := func(w io.Writer, body []byte) {
-			writeFileHeader(w, relative, 0, int64(len(body)))
-			w.Write(body)
-		}
 		if bytes.IndexByte(data, '\n') < 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-			write(all, data)
+			writeFileDigest(all, relative, 0, data)
 			return nil
 		}
-		write(exact, data)
 		lf := data
 		if bytes.Contains(data, []byte("\r\n")) {
 			lf = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 		}
-		write(portable, lf)
-		if view == syncTargetTree {
-			write(crlf, bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n")))
+		writeFileDigest(portable, relative, 0, lf)
+		if exact != nil {
+			writeFileDigest(exact, relative, 0, data)
+		}
+		if crlf != nil {
+			writeFileDigest(crlf, relative, 0, bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n")))
 		}
 		return nil
 	})
-	return syncDigests{
-		portable: hex.EncodeToString(portable.Sum(nil)),
-		exact:    hex.EncodeToString(exact.Sum(nil)),
-		crlf:     hex.EncodeToString(crlf.Sum(nil)),
-	}, err
+	if err != nil {
+		return syncDigests{}, err
+	}
+	sum := func(h hash.Hash) string {
+		if h == nil {
+			return ""
+		}
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	return syncDigests{portable: sum(portable), exact: sum(exact), crlf: sum(crlf)}, nil
 }

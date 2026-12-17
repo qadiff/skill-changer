@@ -96,6 +96,7 @@ type treeView uint8
 const (
 	fullTree treeView = iota
 	syncSourceTree
+	syncStagedTree
 	syncTargetTree
 )
 
@@ -128,9 +129,13 @@ const (
 
 func fileDigest(data []byte, mode fs.FileMode) string {
 	hash := sha256.New()
-	writeFileHeader(hash, ".", mode, int64(len(data)))
-	hash.Write(data)
+	writeFileDigest(hash, ".", mode, data)
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func writeFileDigest(hash io.Writer, name string, permissions fs.FileMode, data []byte) {
+	writeFileHeader(hash, name, permissions, int64(len(data)))
+	hash.Write(data)
 }
 
 func writeFileHeader(hash io.Writer, name string, permissions fs.FileMode, size int64) {
@@ -173,7 +178,7 @@ func (view treeView) walk(base string, visit func(path, relative string, info fs
 					return filepath.SkipDir
 				}
 				return nil
-			case syncTargetTree:
+			case syncStagedTree, syncTargetTree:
 				// Replacing the whole item would also discard local metadata.
 				return fmt.Errorf("managed skill contains local metadata: %q", path)
 			}

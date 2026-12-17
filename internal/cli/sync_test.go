@@ -339,6 +339,44 @@ func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
 	}
 }
 
+func TestSyncDigestsMatchByteForByteManifests(t *testing.T) {
+	root := t.TempDir()
+	// Each variant must hash the same directory entries and binary bytes.
+	for _, dir := range []string{"mixed", "lf", "crlf"} {
+		writeTestFile(t, root, dir+"/nested/binary", "\x00"+strings.Repeat("x", 9000)+"\r\n")
+		writeTestFile(t, root, dir+"/empty", "")
+	}
+	writeTestFile(t, root, "mixed/guide", "One\nTwo\r\n")
+	writeTestFile(t, root, "lf/guide", "One\nTwo\n")
+	writeTestFile(t, root, "crlf/guide", "One\r\nTwo\r\n")
+
+	digest := func(dir string) string {
+		t.Helper()
+		sum, err := itemDigest(filepath.Join(root, dir), digestContents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	lf, mixed, crlf := digest("lf"), digest("mixed"), digest("crlf")
+	for _, tc := range []struct {
+		name string
+		view treeView
+		want syncDigests
+	}{
+		{"source", syncSourceTree, syncDigests{portable: lf}},
+		{"staged", syncStagedTree, syncDigests{portable: lf, exact: mixed}},
+		{"target", syncTargetTree, syncDigests{portable: lf, exact: mixed, crlf: crlf}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.view.syncDigests(filepath.Join(root, "mixed"))
+			if err != nil || got != tc.want {
+				t.Fatalf("digests = %+v, %v, want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestSyncRecognizesLegacyCRLFManifest(t *testing.T) {
 	root := t.TempDir()
 	args := syncArgs("source", "target")
@@ -354,6 +392,7 @@ func TestSyncRecognizesLegacyCRLFManifest(t *testing.T) {
 func TestSyncProtectsBinaryAndNonLineEndingChanges(t *testing.T) {
 	for _, tc := range []struct{ name, original, local string }{
 		{"NUL", "\x00original\n", "\x00original\r\n"},
+		{"NUL after first buffer", strings.Repeat("a", 8192) + "\x00\n", strings.Repeat("a", 8192) + "\x00\r\n"},
 		{"invalid UTF-8", "\xfforiginal\n", "\xfforiginal\r\n"},
 		{"lone carriage return", "original\n", "original\r"},
 		{"missing final newline", "original\n", "original"},
