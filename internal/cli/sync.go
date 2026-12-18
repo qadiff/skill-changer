@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 const syncFilename = stateDirectory + "/sync.json"
@@ -159,6 +162,52 @@ func (p itemPlanner) sync(previous syncState, items itemSources, stdout io.Write
 func (p itemPlanner) prepareSync(previous map[string]string, items itemSources) (map[string]string, []itemAction, error) {
 	installed, actions, err := p.prepare(targetSkills{".": previous}, []string{"."}, items)
 	return installed["."], actions, err
+}
+
+// Copy unchanged text from the target when updating a directory. A changed
+// standalone file already differs by its portable digest.
+func keepSyncTextBytes(root *os.Root, item string) copyContents {
+	var source, target bytes.Buffer
+	return func(relative string, input io.Reader) (io.Reader, error) {
+		if relative == "." {
+			return input, nil
+		}
+		path := filepath.Join(item, relative)
+		info, err := root.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return input, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return input, nil
+		}
+		complete, err := readSyncContents(&source, input)
+		if err != nil {
+			return nil, err
+		}
+		if !complete {
+			return io.MultiReader(&source, input), nil
+		}
+		lf := syncLFContents(source.Bytes())
+		if lf == nil {
+			return &source, nil
+		}
+		previous, err := root.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer previous.Close()
+		complete, err = readSyncContents(&target, previous)
+		if err != nil {
+			return nil, err
+		}
+		if complete && bytes.Equal(lf, syncLFContents(target.Bytes())) {
+			return &target, nil
+		}
+		return &source, nil
+	}
 }
 
 func checkInitialSync(root *os.Root, items itemSources) error {

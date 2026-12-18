@@ -100,11 +100,20 @@ const (
 	syncTargetTree
 )
 
-func (view treeView) copy(source, destination string) error {
+type copyContents func(relative string, input io.Reader) (io.Reader, error)
+
+func (view treeView) copy(source, destination string, contents copyContents) error {
 	return view.walk(source, func(relative string, info fs.FileInfo, input io.Reader) error {
 		target := filepath.Join(destination, relative)
 		if info.IsDir() {
 			return os.Mkdir(target, info.Mode().Perm()|0o700)
+		}
+		if contents != nil {
+			var err error
+			input, err = contents(relative, input)
+			if err != nil {
+				return err
+			}
 		}
 		output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 		if err != nil {

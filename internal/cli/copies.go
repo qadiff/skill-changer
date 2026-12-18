@@ -254,9 +254,10 @@ func (p itemPlanner) prepareReplacement(item *change, input plannedItem, current
 	if input.mode == skillModeLink {
 		return p.prepareLink(item, source, current)
 	}
-	// For sync, copying does not affect the digest. Selected worktree skills
-	// include permissions, which may change when the staging files are created.
+	// Sync can compare the portable digest before staging. Selected worktree
+	// skills include permissions, which staging can change.
 	view := fullTree
+	var preserve copyContents
 	if p.scope == digestContents {
 		view = syncSourceTree
 		if p.tx == nil || item.HadOld {
@@ -264,11 +265,12 @@ func (p itemPlanner) prepareReplacement(item *change, input plannedItem, current
 			if err != nil || p.tx == nil || sums.portable == current {
 				return sums.portable, err
 			}
+			preserve = keepSyncTextBytes(p.root, item.Path)
 		}
 	}
 	item.Stage = p.tx.stagePath()
 	staged := filepath.Join(p.rootPath, item.Stage)
-	if err := view.copy(source, staged); err != nil {
+	if err := view.copy(source, staged, preserve); err != nil {
 		return "", err
 	}
 	if p.scope == digestContents {

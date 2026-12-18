@@ -43,31 +43,21 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 			fmt.Fprintf(all, "d %q 0\n", relative)
 			return nil
 		}
-		buf.Reset()
-		_, err := io.CopyN(&buf, file, 8192)
-		switch {
-		case err == io.EOF:
-			// The entire file is already in the buffer.
-		case err != nil:
+		complete, err := readSyncContents(&buf, file)
+		if err != nil {
 			return err
-		case bytes.IndexByte(buf.Bytes(), 0) >= 0:
+		}
+		if !complete {
 			// Hash the binary prefix, then reuse its storage for the rest.
 			writeFileHeader(all, relative, 0, info.Size())
 			all.Write(buf.Bytes())
 			return hashFileContents(all, file, buf.Bytes())
-		default:
-			if _, err := buf.ReadFrom(file); err != nil {
-				return err
-			}
 		}
 		data := buf.Bytes()
-		if bytes.IndexByte(data, '\n') < 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		lf := syncLFContents(data)
+		if lf == nil {
 			writeFileDigest(all, relative, 0, data)
 			return nil
-		}
-		lf := data
-		if bytes.Contains(data, []byte("\r\n")) {
-			lf = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 		}
 		writeFileDigest(portable, relative, 0, lf)
 		if exact != nil {
@@ -88,4 +78,29 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	return syncDigests{portable: sum(portable), exact: sum(exact), crlf: sum(crlf)}, nil
+}
+
+// Buffer text for normalization. When a binary prefix is enough to rule out
+// normalization, leave the rest available to stream from file.
+func readSyncContents(buf *bytes.Buffer, file io.Reader) (complete bool, err error) {
+	buf.Reset()
+	_, err = io.CopyN(buf, file, 8192)
+	if err == io.EOF {
+		return true, nil
+	}
+	if err != nil || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
+		return false, err
+	}
+	_, err = buf.ReadFrom(file)
+	return true, err
+}
+
+func syncLFContents(data []byte) []byte {
+	if bytes.IndexByte(data, '\n') < 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return nil
+	}
+	if bytes.Contains(data, []byte("\r\n")) {
+		return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	}
+	return data
 }

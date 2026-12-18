@@ -310,30 +310,59 @@ func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
 	for _, tc := range []struct{ name, original, checkout string }{
 		{"LF to CRLF", "手順\nRun tests\n", "手順\r\nRun tests\r\n"},
 		{"CRLF to LF", "手順\r\nRun tests\r\n", "手順\nRun tests\n"},
+		{"mixed line endings", "手順\nRun tests\r\n", "手順\r\nRun tests\n"},
 		{"CRLF across read boundary", prefix + "\r\n", prefix + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			args := syncArgs("source", "target")
-			const path = "review/SKILL.md"
-			writeTestFile(t, root, "source/"+path, tc.original)
-			writeTestFile(t, root, "source/remove.md", tc.original)
+			const changed = "review/SKILL.md"
+			const unchanged = "review/references/notes.md"
+			paths := []string{changed, unchanged, "remove.md"}
+			for _, path := range paths {
+				writeTestFile(t, root, "source/"+path, tc.original)
+			}
 			command(t, root, args...)
-			requireContents(t, root, "target/"+path, tc.original)
-			for _, name := range []string{path, "remove.md"} {
-				writeTestFile(t, root, "target/"+name, tc.checkout)
+			for _, path := range paths {
+				requireContents(t, root, "target/"+path, tc.original)
+				writeTestFile(t, root, "target/"+path, tc.checkout)
 			}
 			before := treeSnapshot(t, root)
 			previewAndSync(t, root, 2, "")
 			requireTreeUnchanged(t, root, before)
 
-			writeTestFile(t, root, "source/"+path, "Updated\r\n")
+			writeTestFile(t, root, "source/"+changed, "Updated\r\n")
 			removeTestFile(t, root, "source/remove.md")
 			previewAndSync(t, root, 1, "Remove remove.md\nUpdate review\n")
-			requireContents(t, root, "target/"+path, "Updated\r\n")
+			requireContents(t, root, "target/"+changed, "Updated\r\n")
+			requireContents(t, root, "target/"+unchanged, tc.checkout)
 			absent(t, root, "target/remove.md")
+			previewAndSync(t, root, 1, "")
 		})
 	}
+}
+
+func TestSyncCopiesBinaryBytesAndChangedFileTypesDuringUpdate(t *testing.T) {
+	root := t.TempDir()
+	binary := "\x00" + strings.Repeat("x", 9000)
+	writeTestFile(t, root, "source/review/binary", binary+"\n")
+	writeTestFile(t, root, "source/review/invalid-utf8", "\xff\n")
+	writeTestFile(t, root, "source/review/was-file", "File\n")
+	writeTestFile(t, root, "source/review/was-dir/child", "Original\n")
+	command(t, root, syncArgs("source", "target")...)
+
+	writeTestFile(t, root, "source/review/binary", binary+"\r\n")
+	writeTestFile(t, root, "source/review/invalid-utf8", "\xff\r\n")
+	removeTestFile(t, root, "source/review/was-file")
+	removeTestFile(t, root, "source/review/was-dir/child")
+	removeTestFile(t, root, "source/review/was-dir")
+	writeTestFile(t, root, "source/review/was-file/child", "Child\r\n")
+	writeTestFile(t, root, "source/review/was-dir", "File\r\n")
+	previewAndSync(t, root, 1, "Update review\n")
+	requireContents(t, root, "target/review/binary", binary+"\r\n")
+	requireContents(t, root, "target/review/invalid-utf8", "\xff\r\n")
+	requireContents(t, root, "target/review/was-file/child", "Child\r\n")
+	requireContents(t, root, "target/review/was-dir", "File\r\n")
 }
 
 func TestSyncDigestsMatchByteForByteManifests(t *testing.T) {
