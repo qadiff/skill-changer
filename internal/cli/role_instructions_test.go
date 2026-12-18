@@ -153,25 +153,23 @@ func TestRoleImportsPreservePersonalNotes(t *testing.T) {
 }
 
 func TestListRoleInstructionFiles(t *testing.T) {
-	root := configOnlyProject(t, `[defaults]
-mode = "copy"
-[instructions.claude]
-source = "_shared/Claude rules.md"
-mode = "import"
-[roles.audit]
-instructions = "review.md"
-agents = { source = "audit/AGENTS.md" }
-claude = { source = "audit/CLAUDE.md", mode = "import" }
-[roles.codex.agents]
-source = "./audit/AGENTS.md"
-`)
+	root := configOnlyProject(t, roleFiles)
 	assertIncludes(t, command(t, root, "roles", "--verbose"), "AGENTS.md = audit/AGENTS.md (copy)", "CLAUDE.md = audit/CLAUDE.md (import)", "review.md")
 	requireJSON(t, command(t, root, "roles", "--json"), `[
-		{"name":"audit","skills":[],"instructions":"review.md",
+		{"name":"audit","skills":[],
 		 "agents":{"source":"audit/AGENTS.md","mode":"copy"},
 		 "claude":{"source":"audit/CLAUDE.md","mode":"import"}},
 		{"name":"codex","skills":[],
 		 "agents":{"source":"./audit/AGENTS.md","mode":"copy"},
-		 "claude":{"source":"_shared/Claude rules.md","mode":"import"}}
+		 "claude":{"source":"_shared/Claude rules.md","mode":"import"}},
+		{"name":"extra","skills":[],"instructions":"review.md",
+		 "agents":{"source":"_shared/AGENTS.md","mode":"copy"},
+		 "claude":{"source":"_shared/Claude rules.md","mode":"import"}},
+		{"name":"review","skills":[],
+		 "agents":{"source":"_shared/AGENTS.md","mode":"copy"},
+		 "claude":{"source":"_shared/Claude rules.md","mode":"import"}},
+		{"name":"writer","skills":[],
+		 "agents":{"source":"_shared/AGENTS.md","mode":"copy"},
+		 "claude":{"source":"audit/CLAUDE.md","mode":"copy"}}
 	]`)
 }

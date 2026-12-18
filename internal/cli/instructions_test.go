@@ -52,6 +52,7 @@ func TestCommonEditsFollowTheirAgentsSource(t *testing.T) {
 mode = "copy"
 [roles.review]
 [roles.implement]
+[roles.empty]
 [roles.extra]
 instructions = "extra.md"
 `)
@@ -65,6 +66,11 @@ instructions = "extra.md"
 	requireContents(t, root, folderAgents, "Make changes.\n")
 	absent(t, root, overrideAgents)
 	requireContents(t, root, claudeFilename, expectedImport("@AGENTS.md", "\n"))
+	requireStatusVerification(t, root)
+
+	// The outgoing AGENTS.md still exists on disk while the change is planned.
+	command(t, root, "load", "empty")
+	absent(t, root, folderAgents, overrideAgents, claudeFilename)
 	requireStatusVerification(t, root)
 
 	// An inactive edit can be the only history left on unload.

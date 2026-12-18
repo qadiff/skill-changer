@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 )
 
+const syncProbeSize = 8 * 1024
+
 // Sync compares LF-normalized text. Targets also need the exact bytes for
 // rollback and the CRLF variant for manifests written before normalization.
 type syncDigests struct {
@@ -83,7 +85,7 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 // A binary prefix leaves the remaining bytes available to stream from file.
 func readSyncContents(buf *bytes.Buffer, file io.Reader) (lf []byte, complete bool, err error) {
 	buf.Reset()
-	if _, err := io.CopyN(buf, file, 8192); err != io.EOF {
+	if _, err := io.CopyN(buf, file, syncProbeSize); err != io.EOF {
 		if err != nil || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
 			return nil, false, err
 		}

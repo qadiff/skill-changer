@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func syncArgs(source, target string) []string {
@@ -308,8 +312,19 @@ func TestSyncExcludesMetadataAtEveryDepth(t *testing.T) {
 	requireSyncUnchangedAfterError(t, root, "local metadata", args...)
 }
 
+func TestSyncRejectsPartialReads(t *testing.T) {
+	var buf bytes.Buffer
+	for _, size := range []int{1, syncProbeSize} {
+		input := io.MultiReader(strings.NewReader(strings.Repeat("\n", size)), iotest.ErrReader(io.ErrUnexpectedEOF))
+		lf, complete, err := readSyncContents(&buf, input)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || complete || lf != nil {
+			t.Errorf("read failure after %d bytes returned %d normalized bytes, complete=%v, err=%v", size, len(lf), complete, err)
+		}
+	}
+}
+
 func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
-	prefix := strings.Repeat("a", 8191)
+	prefix := strings.Repeat("a", syncProbeSize-1)
 	for _, tc := range []struct{ name, original, checkout string }{
 		{"LF to CRLF", "手順\nRun tests\n", "手順\r\nRun tests\r\n"},
 		{"CRLF to LF", "手順\r\nRun tests\r\n", "手順\nRun tests\n"},
@@ -417,7 +432,7 @@ func TestSyncProtectsBinaryAndNonLineEndingChanges(t *testing.T) {
 	for _, tc := range []struct{ name, original, local string }{
 		{"NUL", "\x00original\n", "\x00original\r\n"},
 		{"binary tail changed", binary + "\n", binary + "\r\n"},
-		{"NUL after first buffer", strings.Repeat("a", 8192) + "\x00\n", strings.Repeat("a", 8192) + "\x00\r\n"},
+		{"NUL after first buffer", strings.Repeat("a", syncProbeSize) + "\x00\n", strings.Repeat("a", syncProbeSize) + "\x00\r\n"},
 		{"invalid UTF-8", "\xfforiginal\n", "\xfforiginal\r\n"},
 		{"lone carriage return", "original\n", "original\r"},
 		{"missing final newline", "original\n", "original"},

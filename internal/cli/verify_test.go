@@ -162,6 +162,21 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 		verificationError(claudeFilename, "missing_claude_import"))
 }
 
+func TestStatusVerifyUnavailableInstructionFiles(t *testing.T) {
+	root := testProjectWithConfig(t, "claude = true\n"+testConfig)
+	command(t, root, "load", "review")
+	removeTestFile(t, root, claudeFilename)
+	requireStatusVerification(t, root, verificationError(claudeFilename, "missing_claude_import"))
+
+	removeTestFile(t, root, overrideAgents)
+	for _, path := range []string{overrideAgents, claudeFilename} {
+		writeTestFile(t, root, path+"/notes.md", "Personal notes\n")
+	}
+	requireStatusVerification(t, root,
+		verificationError(overrideAgents, "unverifiable_instructions"),
+		verificationError(claudeFilename, "unverifiable_claude_import"))
+}
+
 func TestStatusVerifyInstructionsOwnership(t *testing.T) {
 	root := testProjectWithConfig(t, "claude = true\n"+testConfig)
 	writeTestFile(t, root, claudeFilename, claudeImportLine+"\n")
@@ -197,7 +212,8 @@ func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
 }
 
 func TestStatusVerifyLegacyInstructions(t *testing.T) {
-	// Older states omit override_digest and can retain inactive edits.
+	// Older states omit override_digest. A role may have no section (backend)
+	// and an inactive role may still have saved edits (other).
 	const sections = `{"":{"applied":"Shared rules.\n"},"review":{"applied":"Review.\n"},"other":{"applied":"Inactive.\n"}}`
 	const document = `<!-- skill-changer:generated-v1 -->
 
@@ -210,7 +226,7 @@ Review.
 <!-- skill-changer:end -->
 `
 	root := configOnlyProject(t, testConfig)
-	writeTestFile(t, root, stateFilename, `{"version":1,"target":".skill","roles":["review"],"instructions":{"sections":`+sections+`}}`)
+	writeTestFile(t, root, stateFilename, `{"version":1,"target":".skill","roles":["review","backend"],"instructions":{"sections":`+sections+`}}`)
 	writeTestFile(t, root, overrideAgents, document)
 	requireStatusVerification(t, root)
 	writeTestFile(t, root, overrideAgents, "Handwritten instructions.\n")
