@@ -137,8 +137,15 @@ func writeFileHeader(hash io.Writer, name string, permissions fs.FileMode, size 
 	fmt.Fprintf(hash, "f %q %o %d\n", name, permissions, size)
 }
 
+func hashFileContents(hash io.Writer, file io.Reader, scratch []byte) error {
+	// Hide os.File.WriteTo so CopyBuffer reuses scratch for every file.
+	_, err := io.CopyBuffer(hash, struct{ io.Reader }{file}, scratch)
+	return err
+}
+
 func itemDigest(path string, scope digestScope) (string, error) {
 	hash := sha256.New()
+	var scratch []byte
 	err := fullTree.walk(path, func(relative string, info fs.FileInfo, file io.Reader) error {
 		relative = filepath.ToSlash(relative)
 		var permissions fs.FileMode
@@ -150,8 +157,10 @@ func itemDigest(path string, scope digestScope) (string, error) {
 			return nil
 		}
 		writeFileHeader(hash, relative, permissions, info.Size())
-		_, err := io.Copy(hash, file)
-		return err
+		if scratch == nil {
+			scratch = make([]byte, 32*1024)
+		}
+		return hashFileContents(hash, file, scratch)
 	})
 	return hex.EncodeToString(hash.Sum(nil)), err
 }

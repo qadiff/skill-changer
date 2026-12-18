@@ -36,24 +36,29 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 		exact, crlf = sha256.New(), sha256.New()
 		all = io.MultiWriter(portable, exact, crlf)
 	}
+	var buf bytes.Buffer
 	err := view.walk(path, func(relative string, info fs.FileInfo, file io.Reader) error {
 		relative = filepath.ToSlash(relative)
 		if info.IsDir() {
 			fmt.Fprintf(all, "d %q 0\n", relative)
 			return nil
 		}
-		var buf bytes.Buffer
-		if _, err := io.CopyN(&buf, file, 8192); err != nil && err != io.EOF {
+		buf.Reset()
+		_, err := io.CopyN(&buf, file, 8192)
+		switch {
+		case err == io.EOF:
+			// The entire file is already in the buffer.
+		case err != nil:
 			return err
-		}
-		// Stream binary assets without buffering the entire file.
-		if bytes.IndexByte(buf.Bytes(), 0) >= 0 {
+		case bytes.IndexByte(buf.Bytes(), 0) >= 0:
+			// Hash the binary prefix, then reuse its storage for the rest.
 			writeFileHeader(all, relative, 0, info.Size())
-			_, err := io.Copy(all, io.MultiReader(&buf, file))
-			return err
-		}
-		if _, err := buf.ReadFrom(file); err != nil {
-			return err
+			all.Write(buf.Bytes())
+			return hashFileContents(all, file, buf.Bytes())
+		default:
+			if _, err := buf.ReadFrom(file); err != nil {
+				return err
+			}
 		}
 		data := buf.Bytes()
 		if bytes.IndexByte(data, '\n') < 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {

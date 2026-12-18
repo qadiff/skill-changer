@@ -306,9 +306,11 @@ func TestSyncExcludesMetadataAtEveryDepth(t *testing.T) {
 }
 
 func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
+	prefix := strings.Repeat("a", 8191)
 	for _, tc := range []struct{ name, original, checkout string }{
 		{"LF to CRLF", "手順\nRun tests\n", "手順\r\nRun tests\r\n"},
 		{"CRLF to LF", "手順\r\nRun tests\r\n", "手順\nRun tests\n"},
+		{"CRLF across read boundary", prefix + "\r\n", prefix + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -379,8 +381,10 @@ func TestSyncRecognizesLegacyCRLFManifest(t *testing.T) {
 }
 
 func TestSyncProtectsBinaryAndNonLineEndingChanges(t *testing.T) {
+	binary := "\x00" + strings.Repeat("x", 20000)
 	for _, tc := range []struct{ name, original, local string }{
 		{"NUL", "\x00original\n", "\x00original\r\n"},
+		{"binary tail changed", binary + "\n", binary + "\r\n"},
 		{"NUL after first buffer", strings.Repeat("a", 8192) + "\x00\n", strings.Repeat("a", 8192) + "\x00\r\n"},
 		{"invalid UTF-8", "\xfforiginal\n", "\xfforiginal\r\n"},
 		{"lone carriage return", "original\n", "original\r"},
