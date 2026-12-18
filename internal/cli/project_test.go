@@ -35,6 +35,13 @@ instructions = "instructions/implement.md"
 skills = ["db-debug"]
 `
 
+func configOnlyProject(t *testing.T, config string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeTestFile(t, root, configFilename, config)
+	return root
+}
+
 func testProject(t *testing.T) string {
 	t.Helper()
 	return testProjectWithConfig(t, testConfig)
@@ -42,9 +49,8 @@ func testProject(t *testing.T) string {
 
 func testProjectWithConfig(t *testing.T, config string) string {
 	t.Helper()
-	root := t.TempDir()
+	root := configOnlyProject(t, config)
 	files := map[string]string{
-		configFilename:                        config,
 		"library/backend/SKILL.md":            "Backend skill\n",
 		"library/backend/references/notes.md": "Nested content\n",
 		"library/code-review/SKILL.md":        "Review skill\n",

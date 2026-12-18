@@ -75,8 +75,7 @@ func TestStatusVerifyLinks(t *testing.T) {
 
 func TestStatusVerifyRoleLinksRequireFiles(t *testing.T) {
 	requireSymlinks(t)
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, "[roles.review]\n")
+	root := configOnlyProject(t, "[roles.review]\n")
 	writeTestFile(t, root, ".skill-changer/review/AGENTS.md", "Codex\n")
 	writeTestFile(t, root, ".skill-changer/review/CLAUDE.md", "Claude\n")
 	command(t, root, "load", "review")
@@ -192,7 +191,7 @@ Shared rules.
 Review.
 <!-- skill-changer:end -->
 `
-	root := testProject(t)
+	root := configOnlyProject(t, testConfig)
 	writeTestFile(t, root, stateFilename, `{"version":1,"target":".skill","roles":["review"],"instructions":{"sections":`+sections+`}}`)
 	writeTestFile(t, root, overrideAgents, document)
 	requireStatusVerification(t, root)

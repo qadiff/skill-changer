@@ -110,15 +110,15 @@ func TestLoadRejectsSkillNameCollisions(t *testing.T) {
 		{"case alias", "Notes.md"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
-			writeTestFile(t, root, "library/one/notes.md", "First source\n")
-			writeTestFile(t, root, "library/two/"+tc.filename, "Second source\n")
-			writeTestFile(t, root, configFilename, testConfig+fmt.Sprintf(`
+			root := configOnlyProject(t, fmt.Sprintf(`source = "library"
+defaults.mode = "copy"
 [roles.one]
 skills = ["one/notes.md"]
 [roles.two]
 skills = [%q]
 `, "two/"+tc.filename))
+			writeTestFile(t, root, "library/one/notes.md", "First source\n")
+			writeTestFile(t, root, "library/two/"+tc.filename, "Second source\n")
 			requireUnchangedAfterError(t, root, "have the same destination name", "load", "one", "two")
 		})
 	}
@@ -343,7 +343,7 @@ func TestLoadRejectsInvalidMultiTargetConfig(t *testing.T) {
 		{"nested targets", `targets = [".agents", ".agents/skills"]`, "overlap"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProjectWithConfig(t, tc.prefix+"\n"+testConfig)
+			root := configOnlyProject(t, tc.prefix+"\n"+testConfig)
 			requireUnchangedAfterError(t, root, tc.message, "load", "backend")
 		})
 	}

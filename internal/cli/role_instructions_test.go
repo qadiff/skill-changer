@@ -27,8 +27,7 @@ func roleFileProject(t *testing.T, config string) string {
 }
 
 func TestSelectionKeepsSharedDefaults(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, roleFiles)
+	root := configOnlyProject(t, roleFiles)
 	cfg, err := decodeConfig(openTestRoot(t, root))
 	if err != nil {
 		t.Fatal(err)
@@ -139,8 +138,7 @@ func TestRoleImportsPreservePersonalNotes(t *testing.T) {
 }
 
 func TestListRoleInstructionFiles(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, roleFiles)
+	root := configOnlyProject(t, roleFiles)
 	assertIncludes(t, command(t, root, "roles", "--verbose"), "AGENTS.md = audit/AGENTS.md (copy)", "CLAUDE.md = audit/CLAUDE.md (import)", "review.md")
 	roles := decodeRows[roleInfo](t, command(t, root, "roles", "--json"))
 	want := instructionConfig{

@@ -22,8 +22,7 @@ instructions = "review.md"
 
 func instructionProject(t *testing.T, config string) string {
 	t.Helper()
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, config)
+	root := configOnlyProject(t, config)
 	writeTestFile(t, root, "library/_shared/AGENTS.md", "Shared rules\r\n")
 	writeTestFile(t, root, "library/_shared/Claude rules.md", "Claude rules\n")
 	writeTestFile(t, root, "review.md", "Review rules\n")

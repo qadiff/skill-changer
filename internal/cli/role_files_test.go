@@ -42,8 +42,7 @@ func TestInitRoleDirectories(t *testing.T) {
 
 func localRoleProject(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, `[defaults]
+	root := configOnlyProject(t, `[defaults]
 mode = "copy"
 [roles.review]
 claude = { mode = "import" }
@@ -130,9 +129,8 @@ func TestRoleDirectoryLinksEditTheSource(t *testing.T) {
 }
 
 func TestProtectRoleDirectories(t *testing.T) {
-	root := t.TempDir()
+	root := configOnlyProject(t, "target = '.skill-changer/review'\n[roles.review]\n")
 	writeTestFile(t, root, ".skill-changer/review/AGENTS.md", "Keep this\n")
-	writeTestFile(t, root, configFilename, "target = '.skill-changer/review'\n[roles.review]\n")
 	requireUnchangedAfterError(t, root, "target must be a directory", "load", "review")
 	writeTestFile(t, root, "library/example/SKILL.md", "Example\n")
 	requireSyncUnchangedAfterError(t, root, "metadata directory", syncArgs("library", ".skill-changer/review")...)
@@ -145,8 +143,8 @@ func TestProtectRoleDirectories(t *testing.T) {
 func TestRoleDirectoryRejectsSymlinks(t *testing.T) {
 	for _, dir := range []string{".skill-changer", ".skill-changer/review"} {
 		t.Run(dir, func(t *testing.T) {
-			root, outside := t.TempDir(), t.TempDir()
-			writeTestFile(t, root, configFilename, "[roles.review]\n")
+			root := configOnlyProject(t, "[roles.review]\n")
+			outside := t.TempDir()
 			writeTestFile(t, outside, "AGENTS.md", "Outside\n")
 			writeTestFile(t, outside, "review/AGENTS.md", "Outside\n")
 			link := filepath.Join(root, dir)
@@ -165,8 +163,7 @@ func TestRoleDirectoryRejectsSymlinks(t *testing.T) {
 func TestRoleInstructionsRequireRegularFiles(t *testing.T) {
 	for _, file := range []string{"AGENTS.md", "CLAUDE.md", "instructions.md"} {
 		t.Run(file, func(t *testing.T) {
-			root := t.TempDir()
-			writeTestFile(t, root, configFilename, "[roles.review]\n")
+			root := configOnlyProject(t, "[roles.review]\n")
 			writeTestFile(t, root, ".skill-changer/review/"+file+"/notes.md", "Notes\n")
 			requireUnchangedAfterError(t, root, "regular instruction file", "roles", "--json")
 			requireUnchangedAfterError(t, root, "regular instruction file", "load", "review")
@@ -190,8 +187,7 @@ func TestRoleFilesSurviveRecoveryInReservedDirectories(t *testing.T) {
 func TestRoleSourcesRejectRuntimePaths(t *testing.T) {
 	for _, path := range []string{"state.json", "load.lock", "pending/new-1", "FINISHED/old-1", "review/../state.json"} {
 		t.Run(path, func(t *testing.T) {
-			root := t.TempDir()
-			writeTestFile(t, root, configFilename, "[roles.review]\nagents = { source = '.skill-changer/"+path+"' }\n")
+			root := configOnlyProject(t, "[roles.review]\nagents = { source = '.skill-changer/"+path+"' }\n")
 			requireCommandError(t, root, "must stay within .skill-changer/<role>", "load", "review")
 			absent(t, root, folderAgents)
 		})
@@ -213,8 +209,7 @@ func TestInitMakesRoleFilesTrackableWithLegacyGitignore(t *testing.T) {
 }
 
 func TestOnlySelectedFilesRequireLibrary(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, `
+	root := configOnlyProject(t, `
 [defaults]
 mode = "copy"
 [instructions.agents]

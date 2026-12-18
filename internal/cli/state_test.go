@@ -9,8 +9,7 @@ import (
 )
 
 func TestListRolesBeforeLibrarySync(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, root, configFilename, testConfig+"\n[roles.empty]\n")
+	root := configOnlyProject(t, testConfig+"\n[roles.empty]\n")
 	before := treeSnapshot(t, root)
 	if got := command(t, root, "roles"); got != "backend\ndb-debug\nempty\nimplement\nreview\n" {
 		t.Fatalf("unexpected roles: %q", got)
@@ -68,7 +67,7 @@ func TestStatusJSONFallsBackToFirstManagedTarget(t *testing.T) {
 		{"unmanaged primary", `{"version":1,"target":".missing","targets":{".z":{},".a":{}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
+			root := configOnlyProject(t, testConfig)
 			writeTestFile(t, root, stateFilename, tc.state)
 			requireStatusJSON(t, root, worktreeStatus{
 				Roles:   []string{},
@@ -163,22 +162,28 @@ skills = ["backend"]
 }
 
 func TestStatusRejectsInvalidManagedState(t *testing.T) {
+	const invalidState = "invalid skill-changer state"
+	const invalidPath = "invalid managed skill path"
 	for _, tc := range []struct{ name, state, message string }{
-		{"managed target itself", `"target":".skill","skills":{".":"digest"}`, "invalid managed skill path"},
-		{"nested item", `"target":".skill","skills":{"folder/skill":"digest"}`, "invalid managed skill path"},
-		{"case alias", `"target":".skill","skills":{"Skill":"digest","skill":"digest"}`, "invalid managed skill path"},
-		{"invalid item in a second target", `"targets":{".a":{},".b":{"folder/skill":"digest"}}`, "invalid managed skill path"},
-		{"unrecognized instruction file", `"instructions":{"files":{"README.md":"digest"}}`, "invalid skill-changer state"},
-		{"empty instruction digest", `"instructions":{"files":{"AGENTS.md":""}}`, "invalid skill-changer state"},
-		{"competing Claude owners", `"instructions":{"files":{"CLAUDE.md":"digest"},"claude":{}}`, "invalid skill-changer state"},
-		{"multiline Claude import", `"instructions":{"claude":{"line":"@a\n@b"}}`, "invalid skill-changer state"},
-		{"nested targets", `"targets":{".a":{},".a/skills":{}}`, "invalid skill-changer state"},
+		{"roles without target", `"roles":["review"]`, invalidState},
+		{"skills without target", `"skills":{"backend":"digest"}`, invalidState},
+		{"reserved target", `"target":".skill-changer"`, invalidState},
+		{"managed target itself", `"target":".skill","skills":{".":"digest"}`, invalidPath},
+		{"nested item", `"target":".skill","skills":{"folder/skill":"digest"}`, invalidPath},
+		{"case alias", `"target":".skill","skills":{"Skill":"digest","skill":"digest"}`, invalidPath},
+		{"invalid item in a second target", `"targets":{".a":{},".b":{"folder/skill":"digest"}}`, invalidPath},
+		{"unrecognized instruction file", `"instructions":{"files":{"README.md":"digest"}}`, invalidState},
+		{"empty instruction digest", `"instructions":{"files":{"AGENTS.md":""}}`, invalidState},
+		{"competing Claude owners", `"instructions":{"files":{"CLAUDE.md":"digest"},"claude":{}}`, invalidState},
+		{"multiline Claude import", `"instructions":{"claude":{"line":"@a\n@b"}}`, invalidState},
+		{"nested targets", `"targets":{".a":{},".a/skills":{}}`, invalidState},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProject(t)
+			root := configOnlyProject(t, "[roles.empty]\n")
 			writeTestFile(t, root, stateFilename, `{"version":1,`+tc.state+`}`)
 			writeTestFile(t, root, lockFilename, "")
 			requireUnchangedAfterError(t, root, tc.message, "status")
+			requireUnchangedAfterError(t, root, tc.message, "load", "empty")
 			requireUnchangedAfterError(t, root, tc.message, "unload")
 		})
 	}
