@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestPlanClaudeImportPreservesExistingBody(t *testing.T) {
 		{"trailing blank line", "User instructions\n\n", "\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want := tc.body + tc.separator + strings.ReplaceAll(claudeImportBlock, "\n", tc.newline)
+			want := tc.body + tc.separator + expectedImport(claudeImportLine, tc.newline)
 			wantState := claudeImportState{Line: claudeImportLine, Separator: tc.separator}
 			body := tc.body
 			var state *claudeImportState
@@ -131,22 +132,25 @@ func TestInheritedClaudeImportPreservesSurroundingText(t *testing.T) {
 	const before = "# Project\r\n"
 	const notes = "More notes"
 	block := expectedImport(inherited, "\r\n")
-	for _, tc := range []struct{ name, after, line, want, managed string }{
-		{"unload", notes, "", before + notes, ""},
-		{"reuse", notes, inherited, before + block + notes, inherited},
-		{"replace", notes, requested, before + notes + "\r\n" + expectedImport(requested, "\r\n"), requested},
-		{"manual import", requested + "\r\n", requested, before + requested + "\r\n", ""},
+	for _, tc := range []struct {
+		name, after, line, want string
+		state                   *claudeImportState
+	}{
+		{"unload", notes, "", before + notes, nil},
+		{"reuse", notes, inherited, before + block + notes, &claudeImportState{Line: inherited}},
+		{"replace", notes, requested, before + notes + "\r\n" + expectedImport(requested, "\r\n"),
+			&claudeImportState{Line: requested, Separator: "\r\n"}},
+		{"manual import", requested + "\r\n", requested, before + requested + "\r\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			writeTestFile(t, root, claudeFilename, before+block+tc.after)
-			state := applyClaudeImport(t, root, tc.line, nil)
-			if tc.managed == "" && state != nil || tc.managed != "" && (state == nil || state.Created || state.Line != tc.managed) {
-				t.Fatalf("unexpected import state: %#v", state)
+			body, state, err := planClaudeImport(before+block+tc.after, tc.line, true, nil)
+			if err != nil || body != tc.want || !reflect.DeepEqual(state, tc.state) {
+				t.Fatalf("import = %q, state = %#v, error = %v, want %q and %#v", body, state, err, tc.want, tc.state)
 			}
-			requireContents(t, root, claudeFilename, tc.want)
-			applyClaudeImport(t, root, "", state)
-			requireContents(t, root, claudeFilename, before+tc.after)
+			body, state, err = planClaudeImport(body, "", true, state)
+			if want := before + tc.after; err != nil || body != want || state != nil {
+				t.Fatalf("remove import = %q, state = %#v, error = %v, want %q", body, state, err, want)
+			}
 		})
 	}
 }
@@ -161,23 +165,24 @@ func TestClaudeImportRejectsMalformedMarkersWithoutStaging(t *testing.T) {
 		{"empty path", expectedImport("@", "\n")},
 		{"inline marker", "prefix" + claudeImportBlock},
 		{"extra marker", claudeImportBlock + "<!-- skill-changer:claude-import:other -->"},
+		{"mixed block line endings", strings.Replace(claudeImportBlock, "\n", "\r\n", 1)},
 		{"text attached to end marker", strings.TrimSuffix(claudeImportBlock, "\n") + "inline text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, claudeFilename, tc.body)
+			tx := openTestTransaction(t, root)
 			for _, line := range []string{claudeImportLine, ""} {
-				root := t.TempDir()
-				writeTestFile(t, root, claudeFilename, tc.body)
-				tx := openTestTransaction(t, root)
 				for _, prior := range []*claudeImportState{nil, {}} {
 					if _, err := prepareClaudeImport(tx, line, prior); err == nil {
 						t.Errorf("accepted malformed markers with line=%q and prior=%+v", line, prior)
 					}
 				}
-				if len(tx.changes) != 0 {
-					t.Fatalf("staged changes with line=%q", line)
-				}
-				requireContents(t, root, claudeFilename, tc.body)
 			}
+			if len(tx.changes) != 0 {
+				t.Fatal("staged changes for malformed markers")
+			}
+			requireContents(t, root, claudeFilename, tc.body)
 		})
 	}
 }

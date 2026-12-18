@@ -41,8 +41,9 @@ func TestWorktreeAddAndStatusUseIndependentRoles(t *testing.T) {
 }
 
 func TestWorktreeRecoversInheritedClaudeImport(t *testing.T) {
-	root := gitTestProject(t)
-	writeTestFile(t, root, configFilename, testConfig+`
+	root := configOnlyProject(t, `
+[roles.implement]
+
 [roles.review.claude]
 mode = "import"
 
@@ -53,46 +54,41 @@ mode = "import"
 source = ".skill-changer/review/CLAUDE.md"
 mode = "copy"
 `)
-	writeTestFile(t, root, ".skill-changer/review/CLAUDE.md", "Review instructions\n")
-	writeTestFile(t, root, ".skill-changer/audit/CLAUDE.md", "Audit instructions\n")
-	command(t, root, "load", "review")
-	const review = "@.skill-changer/review/CLAUDE.md"
-	requireContents(t, root, claudeFilename, expectedImport(review, "\n"))
-	gitTest(t, root, "add", configFilename, claudeFilename, ".skill-changer")
-	gitTest(t, root, "-c", "user.name=Skill Changer", "-c", "user.email=skill@example.invalid",
-		"commit", "--quiet", "-m", "Track Claude instructions")
+	const review = ".skill-changer/review/CLAUDE.md"
+	const audit = ".skill-changer/audit/CLAUDE.md"
+	writeTestFile(t, root, review, "Review instructions\n")
+	writeTestFile(t, root, audit, "Audit instructions\n")
+	inherited := expectedImport("@"+review, "\n")
+	writeTestFile(t, root, claudeFilename, inherited)
+	initCommittedGitRepo(t, root)
 
 	for _, tc := range []struct {
 		name string
 		args []string
-		line string
+		want string
 	}{
 		{"disabled", []string{"load", "implement"}, ""},
 		{"unload without state", []string{"unload"}, ""},
-		{"different import", []string{"load", "audit"}, "@.skill-changer/audit/CLAUDE.md"},
-		{"same import", []string{"load", "review"}, review},
+		{"different import", []string{"load", "audit"}, expectedImport("@"+audit, "\n")},
+		{"same import", []string{"load", "review"}, inherited},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			linked := filepath.Join(t.TempDir(), "linked")
 			gitTest(t, root, "worktree", "add", "--detach", linked)
 			absent(t, linked, stateFilename, overrideAgents)
-			requireContents(t, linked, claudeFilename, expectedImport(review, "\n"))
+			requireContents(t, linked, claudeFilename, inherited)
 
 			command(t, linked, tc.args...)
-			want := ""
-			if tc.line != "" {
-				want = expectedImport(tc.line, "\n")
+			requireContents(t, linked, claudeFilename, tc.want)
+			if tc.want != "" {
 				requireStatusVerification(t, linked)
-			}
-			requireContents(t, linked, claudeFilename, want)
-			if tc.line != "" {
 				requireUnchangedAfterError(t, linked, "personal instructions", "load", "writer")
 			}
 			command(t, linked, "unload")
 			requireContents(t, linked, claudeFilename, "")
 		})
 	}
-	requireContents(t, root, claudeFilename, expectedImport(review, "\n"))
+	requireContents(t, root, claudeFilename, inherited)
 }
 
 func TestWorktreeAddRejectsIncompleteArguments(t *testing.T) {
@@ -201,11 +197,16 @@ func initTestGitRepo(t *testing.T, root string) {
 func gitTestProject(t *testing.T) string {
 	t.Helper()
 	root := testProject(t)
+	initCommittedGitRepo(t, root)
+	return root
+}
+
+func initCommittedGitRepo(t *testing.T, root string) {
+	t.Helper()
 	initTestGitRepo(t, root)
 	gitTest(t, root, "add", ".")
 	gitTest(t, root, "-c", "user.name=Skill Changer", "-c", "user.email=skill@example.invalid",
 		"commit", "--quiet", "-m", "Initial")
-	return root
 }
 
 func gitTest(t *testing.T, cwd string, args ...string) string {

@@ -10,11 +10,12 @@ import (
 )
 
 const (
-	claudeFilename     = "CLAUDE.md"
-	claudeImportLine   = "@" + overrideAgents
-	claudeImportPrefix = markerPrefix + "claude-import:"
-	claudeImportBegin  = claudeImportPrefix + "begin" + markerSuffix
-	claudeImportEnd    = claudeImportPrefix + "end" + markerSuffix
+	claudeFilename         = "CLAUDE.md"
+	claudeImportLine       = "@" + overrideAgents
+	claudeImportPrefix     = markerPrefix + "claude-import:"
+	claudeImportBegin      = claudeImportPrefix + "begin" + markerSuffix
+	claudeImportEnd        = claudeImportPrefix + "end" + markerSuffix
+	invalidClaudePathChars = "\r\n\t\\`"
 )
 
 type claudeImportState struct {
@@ -50,7 +51,7 @@ func claudeSourceLine(root, source string) (string, error) {
 		return "", err
 	}
 	path = filepath.ToSlash(path)
-	if strings.ContainsAny(path, "\r\n\t\\`") || strings.Contains(path, claudeImportPrefix) {
+	if strings.ContainsAny(path, invalidClaudePathChars) || strings.Contains(path, claudeImportPrefix) {
 		return "", fmt.Errorf("unsupported Claude import path %q", path)
 	}
 	return "@" + strings.ReplaceAll(path, " ", `\ `), nil
@@ -138,30 +139,37 @@ type claudeImportSpan struct {
 	start, end int
 }
 
+var errMalformedClaudeImport = errors.New("malformed or colliding skill-changer import markers in " + claudeFilename)
+
 func findClaudeImport(body, expected string) (claudeImportSpan, error) {
 	count := strings.Count(body, claudeImportPrefix)
 	if count == 0 {
 		return claudeImportSpan{}, nil
 	}
 	start := strings.Index(body, claudeImportBegin)
-	if count == 2 && start >= 0 && (start == 0 || body[start-1] == '\n') {
-		rest := body[start:]
-		_, content, _ := strings.Cut(rest, "\n")
-		line, _, _ := strings.Cut(content, "\n")
-		line = strings.TrimSuffix(line, "\r")
-		if matchesClaudeImport(line, expected) {
-			for _, newline := range []string{"\n", "\r\n"} {
-				block := importBlock(line, newline)
-				if strings.HasPrefix(rest, block) {
-					return claudeImportSpan{line, start, start + len(block)}, nil
-				}
-				if rest == strings.TrimSuffix(block, newline) {
-					return claudeImportSpan{line, start, len(body)}, nil
-				}
-			}
-		}
+	if count != 2 || start < 0 || (start > 0 && body[start-1] != '\n') {
+		return claudeImportSpan{}, errMalformedClaudeImport
 	}
-	return claudeImportSpan{}, fmt.Errorf("malformed or colliding skill-changer import markers in %s", claudeFilename)
+	rest := body[start:]
+	header, content, _ := strings.Cut(rest, "\n")
+	newline := "\n"
+	if strings.HasSuffix(header, "\r") {
+		newline = "\r\n"
+	}
+	line, _, _ := strings.Cut(content, "\n")
+	line = strings.TrimSuffix(line, "\r")
+	if !matchesClaudeImport(line, expected) {
+		return claudeImportSpan{}, errMalformedClaudeImport
+	}
+	block := importBlock(line, newline)
+	switch {
+	case strings.HasPrefix(rest, block):
+		return claudeImportSpan{line, start, start + len(block)}, nil
+	case rest == strings.TrimSuffix(block, newline):
+		return claudeImportSpan{line, start, len(body)}, nil
+	default:
+		return claudeImportSpan{}, errMalformedClaudeImport
+	}
 }
 
 func matchesClaudeImport(line, expected string) bool {
@@ -170,5 +178,5 @@ func matchesClaudeImport(line, expected string) bool {
 	}
 	// Generated imports escape spaces and leave the rest of the path literal.
 	path, ok := strings.CutPrefix(line, "@")
-	return ok && path != "" && !strings.ContainsAny(strings.ReplaceAll(path, `\ `, ""), " \r\n\t\\`")
+	return ok && path != "" && !strings.ContainsAny(strings.ReplaceAll(path, `\ `, ""), invalidClaudePathChars+" ")
 }
