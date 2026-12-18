@@ -119,7 +119,7 @@ func loadRoles(tx *transaction, cfg config, previous loadState, selected roleSel
 			return fmt.Errorf("skill source overlaps generated files: %q", source)
 		}
 	}
-	if err := prepareSettings(tx, cfg, skillTargets, instructions.sources); err != nil {
+	if err := prepareSettings(tx, cfg, skillTargets, instructions); err != nil {
 		return err
 	}
 	state := loadState{

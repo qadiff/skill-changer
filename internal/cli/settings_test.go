@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -49,8 +50,7 @@ command = 'keep'`,
 		},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			root := testSettingsProject(t, tc.path, tc.defaults)
-			writeTestFile(t, root, tc.path, tc.existing)
+			root := testSettingsProject(t, tc.path, tc.defaults, tc.existing)
 
 			command(t, root, "load", "review")
 			file := readTestFile(t, root, tc.path)
@@ -64,10 +64,17 @@ command = 'keep'`,
 	}
 }
 
-func testSettingsProject(t *testing.T, path, defaults string) string {
+func testSettingsProject(t *testing.T, path, defaults, existing string) string {
 	t.Helper()
-	root := testProjectWithConfig(t, testConfig+fmt.Sprintf("\n[settings]\n%q = 'defaults'\n", path))
-	writeTestFile(t, root, "defaults", defaults)
+	root := configOnlyProject(t, fmt.Sprintf(`source = "library"
+[roles.review]
+[settings]
+%q = "library/defaults"
+`, path))
+	writeTestFile(t, root, "library/defaults", defaults)
+	if existing != "" {
+		writeTestFile(t, root, path, existing)
+	}
 	return root
 }
 
@@ -119,14 +126,9 @@ func TestLoadPreservesSettingsBytesWhenNoMergeIsNeeded(t *testing.T) {
 		{"existing TOML file", ".codex/config.toml", "enabled = true\n", "# Project choice\r\nenabled = false\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testSettingsProject(t, tc.path, tc.defaults)
-			want := tc.defaults
-			if tc.existing != "" {
-				writeTestFile(t, root, tc.path, tc.existing)
-				want = tc.existing
-			}
+			root := testSettingsProject(t, tc.path, tc.defaults, tc.existing)
 			command(t, root, "load", "review")
-			requireContents(t, root, tc.path, want)
+			requireContents(t, root, tc.path, cmp.Or(tc.existing, tc.defaults))
 		})
 	}
 }
@@ -224,8 +226,7 @@ enabled = false # keep array item
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testSettingsProject(t, path, tc.defaults)
-			writeTestFile(t, root, path, tc.existing)
+			root := testSettingsProject(t, path, tc.defaults, tc.existing)
 			for range 2 {
 				command(t, root, "load", "review")
 				requireContents(t, root, path, tc.want)
@@ -236,7 +237,8 @@ enabled = false # keep array item
 
 func TestLoadPreservesWorktreeWhenExistingSettingsAreInvalid(t *testing.T) {
 	const path = ".codex/config.toml"
-	root := testSettingsProject(t, path, "enabled = true\n")
+	root := testProjectWithConfig(t, testConfig+fmt.Sprintf("\n[settings]\n%q = 'defaults'\n", path))
+	writeTestFile(t, root, "defaults", "enabled = true\n")
 	command(t, root, "load", "review")
 	writeTestFile(t, root, path, "[incomplete\n")
 	requireUnchangedAfterError(t, root, "invalid settings destination", "load", "implement")
@@ -253,6 +255,22 @@ func TestLoadRejectsOverlappingSettings(t *testing.T) {
 			writeTestFile(t, root, lockFilename, "")
 			writeTestFile(t, root, tc.defaults, "{}")
 			requireUnchangedAfterError(t, root, tc.message, "load", "review")
+		})
+	}
+}
+
+func TestSettingsSourceCannotDependOnRemovedSkills(t *testing.T) {
+	for _, target := range []string{".skill", ".new-skills"} {
+		t.Run(target, func(t *testing.T) {
+			root := testProject(t)
+			writeTestFile(t, root, "library/backend/defaults.json", "{}")
+			command(t, root, "load", "backend")
+			cfg := fmt.Sprintf("target = %q\n", target) + testConfig + `
+[settings]
+".mcp.json" = ".skill/backend/defaults.json"
+`
+			writeTestFile(t, root, configFilename, cfg)
+			requireUnchangedAfterError(t, root, `settings source for ".mcp.json" overlaps managed output`, "load", "implement")
 		})
 	}
 }

@@ -19,14 +19,14 @@ const (
 )
 
 // Settings are opt-in defaults: existing project values always win.
-func prepareSettings(tx *transaction, cfg config, skillTargets, instructionSources []string) error {
+func prepareSettings(tx *transaction, cfg config, skillTargets []string, instructions preparedInstructions) error {
 	if len(cfg.Settings) == 0 {
 		return nil
 	}
 	root := tx.root.Name()
 	destinations := sortedKeys(cfg.Settings)
-	// Defaults must remain readable after the staged outputs are installed.
-	outputs := slices.Concat(skillTargets, []string{stateDirectory}, destinations, changePaths(tx.changes))
+	// Current and previous target directories cover every staged skill change.
+	outputs := slices.Concat(skillTargets, []string{stateDirectory}, destinations, instructions.outputs)
 	firstSetting := len(tx.changes)
 	for _, destination := range destinations {
 		var format settingsFormat
@@ -58,7 +58,7 @@ func prepareSettings(tx *transaction, cfg config, skillTargets, instructionSourc
 		}
 	}
 	for _, item := range tx.changes[firstSetting:] {
-		if overlapsAnyPath(root, pathFrom(root, item.Path), instructionSources) {
+		if overlapsAnyPath(root, pathFrom(root, item.Path), instructions.sources) {
 			return fmt.Errorf("settings destination %q overlaps instruction source", item.Path)
 		}
 	}
