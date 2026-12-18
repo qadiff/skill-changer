@@ -139,13 +139,14 @@ func loadRoles(tx *transaction, cfg config, previous loadState, selected roleSel
 	if err := tx.commit(); err != nil {
 		return err
 	}
+	loaded := fmt.Sprintf("Loaded %s in %s", strings.Join(roles, " "), rootPath)
 	switch {
 	case len(items) == 0:
-		fmt.Fprintf(stdout, "Loaded %s in %s\n", strings.Join(roles, " "), rootPath)
+		fmt.Fprintln(stdout, loaded)
 	case len(cfg.Targets) == 1:
-		fmt.Fprintf(stdout, "Loaded %s in %s (%d managed items)\n", strings.Join(roles, " "), rootPath, len(items))
+		fmt.Fprintf(stdout, "%s (%d managed items)\n", loaded, len(items))
 	default:
-		fmt.Fprintf(stdout, "Loaded %s in %s (%d skills across %d targets)\n", strings.Join(roles, " "), rootPath, len(items), len(cfg.Targets))
+		fmt.Fprintf(stdout, "%s (%d skills across %d targets)\n", loaded, len(items), len(cfg.Targets))
 	}
 	for _, note := range instructions.notes {
 		fmt.Fprintln(stdout, note)

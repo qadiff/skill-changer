@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,8 +46,7 @@ func TestInitCreatesConfigForAgentsAndModes(t *testing.T) {
 			root := t.TempDir()
 			out := command(t, root, tc.args...)
 			assertIncludes(t, out, "Created skill-changer.toml")
-			project := openTestRoot(t, root)
-			cfg, err := decodeConfig(project)
+			cfg, err := decodeConfig(openTestRoot(t, root))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +56,7 @@ func TestInitCreatesConfigForAgentsAndModes(t *testing.T) {
 			if (cfg.Target != nil) != (len(tc.targets) == 1) {
 				t.Fatalf("expected scalar target only for a single destination, got %+v", cfg)
 			}
-			if roles := slices.Sorted(maps.Keys(cfg.Roles)); !slices.Equal(roles, []string{"implement", "review"}) {
+			if roles := sortedKeys(cfg.Roles); !slices.Equal(roles, []string{"implement", "review"}) {
 				t.Fatalf("unexpected starter roles: %q", roles)
 			}
 		})
@@ -97,15 +95,16 @@ func TestInitSkipsSymbolicLinkSkillMarkers(t *testing.T) {
 	}
 }
 
+const bothAgentsIgnore = "/.agents/skills/\n/.claude/skills/\n" + runtimeIgnore + "/AGENTS.override.md\n/CLAUDE.md\n"
+
 func TestInitUpdatesGitignoreIdempotently(t *testing.T) {
-	const generated = "/.agents/skills/\n/.claude/skills/\n" + runtimeIgnore + "/AGENTS.override.md\n/CLAUDE.md\n"
 	for _, tc := range []struct{ name, existing, want string }{
-		{"create", "", generated},
-		{"append after unterminated line", "/node_modules/", "/node_modules/\n" + generated},
+		{"create", "", bothAgentsIgnore},
+		{"append after unterminated line", "/node_modules/", "/node_modules/\n" + bothAgentsIgnore},
 		{
 			name:     "reuse CRLF and skip existing entry",
 			existing: "/node_modules/\r\n/.agents/skills/",
-			want:     "/node_modules/\r\n" + strings.ReplaceAll(generated, "\n", "\r\n"),
+			want:     "/node_modules/\r\n" + strings.ReplaceAll(bothAgentsIgnore, "\n", "\r\n"),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,7 +125,7 @@ func TestInitUpdatesGitignoreIdempotently(t *testing.T) {
 func TestInitPrintsEntriesForManualGitignoreUpdate(t *testing.T) {
 	root := t.TempDir()
 	out := command(t, root, "init", "--agent", "both")
-	assertIncludes(t, out, "add any missing entries below to .gitignore", "/.agents/skills/\n/.claude/skills/\n"+runtimeIgnore+"/AGENTS.override.md\n/CLAUDE.md\n")
+	assertIncludes(t, out, "add any missing entries below to .gitignore", bothAgentsIgnore)
 	assertExcludes(t, out, "--gitignore", "--force")
 	absent(t, root, gitignoreFilename, stateFilename, lockFilename)
 }

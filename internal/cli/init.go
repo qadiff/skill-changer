@@ -28,23 +28,10 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	cfg := config{Source: *source, Defaults: defaults{Mode: *mode}}
-	switch *agent {
-	case "codex":
-		cfg.Targets = []string{".agents/skills"}
-	case "claude":
-		cfg.Targets = []string{".claude/skills"}
-		cfg.Claude = true
-	case "both":
-		cfg.Targets = []string{".agents/skills", ".claude/skills"}
-		cfg.Claude = true
-	default:
-		return fmt.Errorf("agent must be codex, claude, or both, got %q", *agent)
-	}
-	if err := checkMode("mode", *mode); err != nil {
+	cfg, err := initConfig(*agent, *source, *mode)
+	if err != nil {
 		return err
 	}
-
 	path := cwd
 	if gitRoot, err := gitRevParsePath(cwd, "--show-toplevel"); err == nil {
 		path = gitRoot
@@ -54,7 +41,6 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		return err
 	}
 	defer root.Close()
-	rootPath := root.Name()
 
 	_, info, err := readWorktreeFile(root, configFilename)
 	if err != nil {
@@ -80,7 +66,7 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 	if err := writeInitFiles(root, starter, info, gitignore); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Created %s in %s\n", configFilename, rootPath)
+	fmt.Fprintf(stdout, "Created %s in %s\n", configFilename, root.Name())
 	if gitignore.added > 0 {
 		fmt.Fprintf(stdout, "Updated .gitignore (%d entries added)\n", gitignore.added)
 	} else if !*updateIgnore {
@@ -88,6 +74,23 @@ func initCommand(cwd string, args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, strings.Join(entries, "\n"))
 	}
 	return nil
+}
+
+func initConfig(agent, source, mode string) (config, error) {
+	const codexSkills, claudeSkills = ".agents/skills", ".claude/skills"
+	cfg := config{Source: source, Defaults: defaults{Mode: mode}}
+	switch agent {
+	case "codex":
+		cfg.Targets = []string{codexSkills}
+	case "claude":
+		cfg.Targets = []string{claudeSkills}
+	case "both":
+		cfg.Targets = []string{codexSkills, claudeSkills}
+	default:
+		return config{}, fmt.Errorf("agent must be codex, claude, or both, got %q", agent)
+	}
+	cfg.Claude = agent != "codex"
+	return cfg, checkMode("mode", mode)
 }
 
 type starterConfig struct {
