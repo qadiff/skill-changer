@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -96,7 +95,7 @@ func testPackageReleaseCommand(t *testing.T) (*exec.Cmd, string) {
 	}
 	root := t.TempDir()
 	for _, path := range releaseFiles {
-		writeTestFile(t, root, path, "fixture\n")
+		writeTestFile(t, root, path, path+"\n")
 	}
 	output := filepath.Join(root, "release assets")
 	cmd := exec.Command("bash", script, testReleaseVersion, output)
@@ -107,7 +106,7 @@ if [ "$GOOS/$GOARCH" = "$SKILL_CHANGER_TEST_FAIL_BUILD" ]; then
 fi
 while [ "$#" -gt 1 ]; do
     if [ "$1" = "-o" ]; then
-        printf 'test binary\n' > "$2"
+        printf '%s/%s\n' "$GOOS" "$GOARCH" > "$2"
         exit
     fi
     shift
@@ -143,33 +142,38 @@ func TestPackageReleaseIncludesDocumentationAndChecksums(t *testing.T) {
 	}
 	checksums := readTestFile(t, output, "SHA256SUMS")
 	assertIncludes(t, checksums, "  skill-changer-demo.mp4\n")
-	requireContents(t, output, "skill-changer-demo.mp4", "fixture\n")
+	requireContents(t, output, "skill-changer-demo.mp4", "docs/media/skill-changer-demo.mp4\n")
 
 	for _, platform := range []string{"darwin", "linux", "windows"} {
 		for _, arch := range []string{"amd64", "arm64"} {
-			name := strings.Join([]string{"skill-changer", testReleaseVersion, platform, arch}, "-")
-			archive, executable := name+".tar.gz", "skill-changer"
-			list := exec.Command("tar", "-tzf", filepath.Join(output, archive))
-			if platform == "windows" {
-				archive, executable = name+".zip", "skill-changer.exe"
-				list = exec.Command("unzip", "-Z1", filepath.Join(output, archive))
-			}
-			assertIncludes(t, checksums, "  "+archive+"\n")
-			data, err := list.CombinedOutput()
-			if err != nil {
-				t.Fatalf("list %s: %v\n%s", archive, err, data)
-			}
-			entries := strings.Split(string(data), "\n")
-			for _, binary := range []string{"skill-changer", "skill-changer.exe"} {
-				if slices.Contains(entries, name+"/"+binary) != (binary == executable) {
-					t.Errorf("%s should contain only the %s executable", archive, executable)
-				}
-			}
-			for _, path := range releaseFiles {
-				if !slices.Contains(entries, name+"/"+path) {
-					t.Errorf("%s is missing from %s", path, archive)
-				}
-			}
+			t.Run(platform+"/"+arch, func(t *testing.T) {
+				checkReleaseArchive(t, output, checksums, platform, arch)
+			})
 		}
+	}
+}
+
+func checkReleaseArchive(t *testing.T, output, checksums, platform, arch string) {
+	t.Helper()
+	name := strings.Join([]string{"skill-changer", testReleaseVersion, platform, arch}, "-")
+	dir := t.TempDir()
+	var archive, binary, other string
+	var extract *exec.Cmd
+	if platform == "windows" {
+		archive, binary, other = name+".zip", "skill-changer.exe", "skill-changer"
+		extract = exec.Command("unzip", "-q", filepath.Join(output, archive), "-d", dir)
+	} else {
+		archive, binary, other = name+".tar.gz", "skill-changer", "skill-changer.exe"
+		extract = exec.Command("tar", "-xzf", filepath.Join(output, archive), "-C", dir)
+	}
+	assertIncludes(t, checksums, "  "+archive+"\n")
+	if log, err := extract.CombinedOutput(); err != nil {
+		t.Fatalf("extract %s: %v\n%s", archive, err, log)
+	}
+	root := filepath.Join(dir, name)
+	requireContents(t, root, binary, platform+"/"+arch+"\n")
+	absent(t, root, other)
+	for _, path := range releaseFiles {
+		requireContents(t, root, path, path+"\n")
 	}
 }
