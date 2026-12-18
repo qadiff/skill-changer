@@ -336,24 +336,20 @@ func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
 
 func TestSyncDigestsMatchByteForByteManifests(t *testing.T) {
 	root := t.TempDir()
-	// Each variant must hash the same directory entries and binary bytes.
-	for _, dir := range []string{"mixed", "lf", "crlf"} {
-		writeTestFile(t, root, dir+"/nested/binary", "\x00"+strings.Repeat("x", 9000)+"\r\n")
-		writeTestFile(t, root, dir+"/empty", "")
-	}
-	writeTestFile(t, root, "mixed/guide", "One\nTwo\r\n")
-	writeTestFile(t, root, "lf/guide", "One\nTwo\n")
-	writeTestFile(t, root, "crlf/guide", "One\r\nTwo\r\n")
+	writeTestFile(t, root, "nested/binary", "\x00"+strings.Repeat("x", 9000)+"\r\n")
+	writeTestFile(t, root, "empty", "")
+	writeTestFile(t, root, "guide", "One\nTwo\r\n")
 
-	digest := func(dir string) string {
-		t.Helper()
-		sum, err := itemDigest(filepath.Join(root, dir), digestContents)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sum
+	// Recorded by sync at 2ed5f0d, before line-ending normalization.
+	// Only the line endings in guide differ between the three trees.
+	const (
+		lf    = "677abc1c6028b1733e3b008789cce9ced03890f1ae6cdf2189e93a99e5572d42"
+		mixed = "e3d3fd0645031f9a1e688c444b3b013b0dd132e20c4ac02879a2298cd4e0d630"
+		crlf  = "475f2b83c72591027b7b30a08ae2856c3f1cb056fdcd127036524212f7552411"
+	)
+	if got, err := itemDigest(root, digestContents); err != nil || got != mixed {
+		t.Fatalf("rollback digest = %q, %v, want %q", got, err, mixed)
 	}
-	lf, mixed, crlf := digest("lf"), digest("mixed"), digest("crlf")
 	for _, tc := range []struct {
 		name string
 		view treeView
@@ -364,7 +360,7 @@ func TestSyncDigestsMatchByteForByteManifests(t *testing.T) {
 		{"target", syncTargetTree, syncDigests{portable: lf, exact: mixed, crlf: crlf}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.view.syncDigests(filepath.Join(root, "mixed"))
+			got, err := tc.view.syncDigests(root)
 			if err != nil || got != tc.want {
 				t.Fatalf("digests = %+v, %v, want %+v", got, err, tc.want)
 			}
@@ -374,13 +370,11 @@ func TestSyncDigestsMatchByteForByteManifests(t *testing.T) {
 
 func TestSyncRecognizesLegacyCRLFManifest(t *testing.T) {
 	root := t.TempDir()
-	args := syncArgs("source", "target")
 	writeTestFile(t, root, "source/skill.md", "New text\n")
 	writeTestFile(t, root, "target/skill.md", "Original\n")
-	// Version 1 used a byte-for-byte digest, including the original CRLF.
-	digest := fileDigest([]byte("Original\r\n"), 0)
-	writeTestFile(t, root, "target/"+syncFilename, `{"version":1,"skills":{"skill.md":"`+digest+`"}}`)
-	assertIncludes(t, command(t, root, args...), "Update skill.md")
+	// Manifest written by 2ed5f0d for "Original\r\n", before checkout converted it to LF.
+	writeTestFile(t, root, "target/"+syncFilename, `{"version":1,"skills":{"skill.md":"14a754e0a2a0614a79fb9e58da75c6fc69181ee55a39004911476ffc3e5b2ba6"}}`)
+	previewAndSync(t, root, 1, "Update skill.md\n")
 	requireContents(t, root, "target/skill.md", "New text\n")
 }
 
