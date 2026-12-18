@@ -116,13 +116,12 @@ func TestSyncRejectsInvalidSavedState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			args := syncArgs("source", "target")
-			writeTestFile(t, root, "source/skill.md", "Original\n")
-			command(t, root, args...)
 			writeTestFile(t, root, "source/skill.md", "Updated\n")
+			writeTestFile(t, root, "target/skill.md", "Original\n")
+			writeTestFile(t, root, "target/"+lockFilename, "")
 			writeTestFile(t, root, "target/"+syncFilename, tc.state)
 
-			requireSyncUnchangedAfterError(t, root, tc.message, args...)
+			requireSyncUnchangedAfterError(t, root, tc.message, syncArgs("source", "target")...)
 		})
 	}
 }
@@ -175,6 +174,7 @@ func TestSyncStagesOnlyChangedItems(t *testing.T) {
 	writeTestFile(t, root, "source/same/SKILL.md", "Unchanged\n")
 	writeTestFile(t, root, "source/edited.md", "Original\n")
 	command(t, root, syncArgs("source", "target")...)
+	writeTestFile(t, root, "target/same/SKILL.md", "Unchanged\r\n")
 	writeTestFile(t, root, "source/edited.md", "Updated\n")
 
 	tx := openTestTransaction(t, filepath.Join(root, "target"))
@@ -257,8 +257,11 @@ func TestSyncResolvesTargetParentLinks(t *testing.T) {
 
 func requireSyncUnchangedAfterError(t *testing.T, root, message string, args ...string) {
 	t.Helper()
-	requireUnchangedAfterError(t, root, message, append(slices.Clone(args), "--dry-run")...)
-	requireUnchangedAfterError(t, root, message, args...)
+	before := treeSnapshot(t, root)
+	for _, invocation := range [][]string{append(slices.Clone(args), "--dry-run"), args} {
+		requireCommandError(t, root, message, invocation...)
+		requireTreeUnchanged(t, root, before)
+	}
 }
 
 func TestSyncReconcilesAfterDestinationPermissionsChange(t *testing.T) {

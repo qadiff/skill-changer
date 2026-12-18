@@ -183,14 +183,13 @@ func keepSyncTextBytes(root *os.Root, item string) copyContents {
 		if !info.Mode().IsRegular() {
 			return input, nil
 		}
-		complete, err := readSyncContents(&source, input)
+		lf, complete, err := readSyncContents(&source, input)
 		if err != nil {
 			return nil, err
 		}
 		if !complete {
 			return io.MultiReader(&source, input), nil
 		}
-		lf := syncLFContents(source.Bytes())
 		if lf == nil {
 			return &source, nil
 		}
@@ -199,11 +198,11 @@ func keepSyncTextBytes(root *os.Root, item string) copyContents {
 			return nil, err
 		}
 		defer previous.Close()
-		complete, err = readSyncContents(&target, previous)
+		targetLF, _, err := readSyncContents(&target, previous)
 		if err != nil {
 			return nil, err
 		}
-		if complete && bytes.Equal(lf, syncLFContents(target.Bytes())) {
+		if bytes.Equal(lf, targetLF) {
 			return &target, nil
 		}
 		return &source, nil

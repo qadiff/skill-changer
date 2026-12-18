@@ -43,7 +43,7 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 			fmt.Fprintf(all, "d %q 0\n", relative)
 			return nil
 		}
-		complete, err := readSyncContents(&buf, file)
+		lf, complete, err := readSyncContents(&buf, file)
 		if err != nil {
 			return err
 		}
@@ -54,7 +54,6 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 			return hashFileContents(all, file, buf.Bytes())
 		}
 		data := buf.Bytes()
-		lf := syncLFContents(data)
 		if lf == nil {
 			writeFileDigest(all, relative, 0, data)
 			return nil
@@ -80,27 +79,24 @@ func (view treeView) syncDigests(path string) (syncDigests, error) {
 	return syncDigests{portable: sum(portable), exact: sum(exact), crlf: sum(crlf)}, nil
 }
 
-// Buffer text for normalization. When a binary prefix is enough to rule out
-// normalization, leave the rest available to stream from file.
-func readSyncContents(buf *bytes.Buffer, file io.Reader) (complete bool, err error) {
+// Buffer the original bytes and return LF-normalized text when applicable.
+// A binary prefix leaves the remaining bytes available to stream from file.
+func readSyncContents(buf *bytes.Buffer, file io.Reader) (lf []byte, complete bool, err error) {
 	buf.Reset()
-	_, err = io.CopyN(buf, file, 8192)
-	if err == io.EOF {
-		return true, nil
+	if _, err := io.CopyN(buf, file, 8192); err != io.EOF {
+		if err != nil || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
+			return nil, false, err
+		}
+		if _, err := buf.ReadFrom(file); err != nil {
+			return nil, false, err
+		}
 	}
-	if err != nil || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
-		return false, err
-	}
-	_, err = buf.ReadFrom(file)
-	return true, err
-}
-
-func syncLFContents(data []byte) []byte {
+	data := buf.Bytes()
 	if bytes.IndexByte(data, '\n') < 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return nil
+		return nil, true, nil
 	}
 	if bytes.Contains(data, []byte("\r\n")) {
-		return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), true, nil
 	}
-	return data
+	return data, true, nil
 }
