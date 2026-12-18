@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +13,26 @@ func syncArgs(source, target string) []string {
 	return []string{"sync", "--source", source, "--target", target}
 }
 
-func requireSyncSummaryOnly(t *testing.T, out, summary string) {
+// The preview must describe exactly what the next sync will do, without
+// changing either tree. The caller checks the resulting files.
+func previewAndSync(t *testing.T, root string, count int, actions string) {
 	t.Helper()
-	if !strings.HasPrefix(out, summary+" in ") || strings.Count(out, "\n") != 1 {
-		t.Fatalf("expected only the summary %q, got %q", summary, out)
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
 	}
+	args := syncArgs("source", "target")
+	check := func(summary string, args []string) {
+		t.Helper()
+		want := fmt.Sprintf("%s%s %d managed items in %s\n", actions, summary, count, filepath.Join(resolved, "target"))
+		if got := command(t, root, args...); got != want {
+			t.Fatalf("%v returned %q, want %q", args, got, want)
+		}
+	}
+	before := treeSnapshot(t, root)
+	check("Would sync", append(args, "--dry-run"))
+	requireTreeUnchanged(t, root, before)
+	check("Synced", args)
 }
 
 func TestSyncCopiesAndReconcilesEachDestination(t *testing.T) {
@@ -123,13 +139,10 @@ func TestSyncDryRunLeavesMissingDestinationAbsent(t *testing.T) {
 func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
-	target := filepath.Join(root, "target")
 	writeTestFile(t, source, "update.md", "Original\n")
 	writeTestFile(t, source, "remove.md", "Remove\n")
 	writeTestFile(t, source, "gone.md", "Remove from both trees\n")
-	args := syncArgs(source, target)
-	dryRun := append(args, "--dry-run")
-	command(t, root, args...)
+	command(t, root, syncArgs(source, "target")...)
 	writeTestFile(t, source, "update.md", "Updated\n")
 	writeTestFile(t, source, "add.md", "Added\n")
 	for _, path := range []string{"source/remove.md", "source/gone.md", "target/gone.md"} {
@@ -139,22 +152,14 @@ func TestSyncDryRunReportsChangesWithoutWriting(t *testing.T) {
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(key, filepath.Join(root, "missing-temp-directory"))
 	}
-	before := treeSnapshot(t, target)
-	const changes = "Add add.md\nRemove remove.md\nUpdate update.md\n"
-	assertIncludes(t, command(t, root, dryRun...), changes+"Would sync 2 managed items")
-	requireTreeUnchanged(t, target, before)
-	assertIncludes(t, command(t, root, args...), changes+"Synced 2 managed items")
-	before = treeSnapshot(t, target)
-	for _, tc := range []struct {
-		args    []string
-		summary string
-	}{
-		{dryRun, "Would sync 2 managed items"},
-		{args, "Synced 2 managed items"},
-	} {
-		requireSyncSummaryOnly(t, command(t, root, tc.args...), tc.summary)
-		requireTreeUnchanged(t, target, before)
-	}
+	previewAndSync(t, root, 2, "Add add.md\nRemove remove.md\nUpdate update.md\n")
+	requireContents(t, root, "target/add.md", "Added\n")
+	requireContents(t, root, "target/update.md", "Updated\n")
+	absent(t, root, "target/remove.md", "target/gone.md")
+
+	before := treeSnapshot(t, root)
+	previewAndSync(t, root, 2, "")
+	requireTreeUnchanged(t, root, before)
 }
 
 func TestConcurrentSyncsShareDestinationState(t *testing.T) {
@@ -200,12 +205,12 @@ func TestSyncRecordsChangesThatMatchTheSource(t *testing.T) {
 	writeTestFile(t, root, "source/edited.md", "Matching edits\n")
 	writeTestFile(t, root, "target/edited.md", "Matching edits\n")
 
-	requireSyncSummaryOnly(t, command(t, root, args...), "Synced 1 managed items")
+	previewAndSync(t, root, 1, "")
 	requireContents(t, root, "target/edited.md", "Matching edits\n")
 
 	// The next removal succeeds only if sync recorded the matching content.
 	removeTestFile(t, root, "source/edited.md")
-	assertIncludes(t, command(t, root, args...), "Remove edited.md")
+	previewAndSync(t, root, 0, "Remove edited.md\n")
 	absent(t, root, "target/edited.md")
 }
 
@@ -287,16 +292,13 @@ func TestSyncExcludesMetadataAtEveryDepth(t *testing.T) {
 	}
 	writeTestFile(t, root, "source/review/nested/.gitignore", "Keep\n")
 	writeTestFile(t, root, "source/review/SKILL.md", "Original\n")
-	preview := append(args, "--dry-run")
-	assertIncludes(t, command(t, root, preview...), "Add review\nWould sync 1 managed items")
-	command(t, root, args...)
+	previewAndSync(t, root, 1, "Add review\n")
 	for _, name := range []string{".git", "review/.Git", "review/nested/.git", "review/nested/.SKILL-CHANGER"} {
 		absent(t, root, "target/"+name)
 	}
 	requireContents(t, root, "target/review/nested/.gitignore", "Keep\n")
 	writeTestFile(t, root, "source/review/nested/.git/config", "Changed\n")
-	requireSyncSummaryOnly(t, command(t, root, preview...), "Would sync 1 managed items")
-	requireSyncSummaryOnly(t, command(t, root, args...), "Synced 1 managed items")
+	previewAndSync(t, root, 1, "")
 
 	writeTestFile(t, root, "target/review/.git/config", "Local repository\n")
 	writeTestFile(t, root, "source/review/SKILL.md", "Updated\n")
@@ -311,7 +313,6 @@ func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			args := syncArgs("source", "target")
-			preview := append(args, "--dry-run")
 			const path = "review/SKILL.md"
 			writeTestFile(t, root, "source/"+path, tc.original)
 			writeTestFile(t, root, "source/remove.md", tc.original)
@@ -321,17 +322,12 @@ func TestSyncIgnoresOnlyTextLineEndings(t *testing.T) {
 				writeTestFile(t, root, "target/"+name, tc.checkout)
 			}
 			before := treeSnapshot(t, root)
-			requireSyncSummaryOnly(t, command(t, root, preview...), "Would sync 2 managed items")
-			requireSyncSummaryOnly(t, command(t, root, args...), "Synced 2 managed items")
+			previewAndSync(t, root, 2, "")
 			requireTreeUnchanged(t, root, before)
 
 			writeTestFile(t, root, "source/"+path, "Updated\r\n")
 			removeTestFile(t, root, "source/remove.md")
-			before = treeSnapshot(t, root)
-			const actions = "Remove remove.md\nUpdate review\n"
-			assertIncludes(t, command(t, root, preview...), actions)
-			requireTreeUnchanged(t, root, before)
-			assertIncludes(t, command(t, root, args...), actions)
+			previewAndSync(t, root, 1, "Remove remove.md\nUpdate review\n")
 			requireContents(t, root, "target/"+path, "Updated\r\n")
 			absent(t, root, "target/remove.md")
 		})

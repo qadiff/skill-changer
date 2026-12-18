@@ -34,8 +34,15 @@ func TestSelectionKeepsSharedDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Reuse a decoded configuration across selections, including reversed roles.
-	shared := cfg.Instructions
-	combined := instructionConfig{Agents: cfg.Roles["codex"].Agents, Claude: cfg.Roles["writer"].Claude}
+	// Keep expectations independent of the pointers held by cfg.
+	shared := instructionConfig{
+		Agents: &instructionFile{Source: "_shared/AGENTS.md", Mode: "copy"},
+		Claude: &instructionFile{Source: "_shared/Claude rules.md", Mode: "import"},
+	}
+	combined := instructionConfig{
+		Agents: &instructionFile{Source: "./audit/AGENTS.md", Mode: "copy"},
+		Claude: &instructionFile{Source: "audit/CLAUDE.md", Mode: "copy"},
+	}
 	for _, tc := range []struct {
 		roles []string
 		want  instructionConfig
@@ -45,8 +52,12 @@ func TestSelectionKeepsSharedDefaults(t *testing.T) {
 		{[]string{"review"}, shared},
 	} {
 		got, err := cfg.selectInstructions(tc.roles)
-		if err != nil || !reflect.DeepEqual(got, tc.want) {
-			t.Fatalf("select %v: unexpected instruction files, error %v", tc.roles, err)
+		if err != nil {
+			t.Fatalf("select %v: %v", tc.roles, err)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("select %v: got agents=%+v claude=%+v, want agents=%+v claude=%+v",
+				tc.roles, got.Agents, got.Claude, tc.want.Agents, tc.want.Claude)
 		}
 	}
 }
