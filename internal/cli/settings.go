@@ -86,24 +86,34 @@ func stageSettingDefaults(tx *transaction, destination, source string, format se
 		return err
 	}
 	if destinationInfo != nil {
-		existing, err := format.decode(current)
-		if err != nil {
-			return fmt.Errorf("invalid settings destination %q: %w", destination, err)
-		}
-		missing := fillSettings(existing, defaults, "")
-		if len(missing) == 0 {
-			return nil
-		}
-		if format == settingsTOML {
-			data, err = insertTOMLSettings(current, missing)
-		} else {
-			data, err = marshalJSONFile(existing)
-		}
-		if err != nil {
-			return fmt.Errorf("merge settings for %q: %w", destination, err)
+		data, err = format.mergeDefaults(destination, current, defaults)
+		if err != nil || data == nil {
+			return err
 		}
 	}
 	return tx.stageFileWithExistingMode(destination, data, 0o600, destinationInfo)
+}
+
+// A nil result leaves the original file untouched, including its formatting.
+func (format settingsFormat) mergeDefaults(destination string, current []byte, defaults map[string]any) ([]byte, error) {
+	existing, err := format.decode(current)
+	if err != nil {
+		return nil, fmt.Errorf("invalid settings destination %q: %w", destination, err)
+	}
+	missing := fillSettings(existing, defaults, "")
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	var merged []byte
+	if format == settingsTOML {
+		merged, err = insertTOMLSettings(current, missing)
+	} else {
+		merged, err = marshalJSONFile(existing)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("merge settings for %q: %w", destination, err)
+	}
+	return merged, nil
 }
 
 func (format settingsFormat) decode(data []byte) (map[string]any, error) {
