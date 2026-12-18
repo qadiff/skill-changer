@@ -18,10 +18,8 @@ func TestFlagCommandUsage(t *testing.T) {
 		t.Run(tc.command, func(t *testing.T) {
 			synopsis := "skill-changer " + tc.command + " " + tc.options
 			assertIncludes(t, generalHelp, "\n  "+synopsis+"\n")
-			var stdout, stderr strings.Builder
-			err := run(root, []string{tc.command, "--help"}, &stdout, &stderr, "")
-			if err != nil || stdout.String() != "usage: "+synopsis+"\n" || stderr.Len() != 0 {
-				t.Fatalf("--help: stdout %q, stderr %q, error %v", stdout.String(), stderr.String(), err)
+			if got, want := command(t, root, tc.command, "--help"), "usage: "+synopsis+"\n"; got != want {
+				t.Fatalf("--help returned %q, want %q", got, want)
 			}
 			requireCommandError(t, root, "usage: "+synopsis, tc.command, "extra")
 			requireCommandError(t, root, "usage: "+synopsis, tc.command, "--unknown")

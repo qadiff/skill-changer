@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -133,20 +133,43 @@ func requireSymlinks(t *testing.T) {
 
 func command(t *testing.T, cwd string, args ...string) string {
 	t.Helper()
-	var out, stderr bytes.Buffer
-	if err := run(cwd, args, &out, &stderr, ""); err != nil {
-		t.Fatalf("%v: %v\n%s", args, err, stderr.String())
+	return commandResult(t, cwd, nil, args...)
+}
+
+func commandResult(t *testing.T, cwd string, wantErr error, args ...string) string {
+	t.Helper()
+	var out, stderr strings.Builder
+	err := run(cwd, args, &out, &stderr, "")
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("%v error = %v, want %v, stderr = %q, stdout = %q", args, err, wantErr, stderr.String(), out.String())
+	}
+	// Git writes progress to stderr even on a successful worktree add.
+	if stderr.Len() != 0 && (len(args) == 0 || args[0] != "worktree") {
+		t.Fatalf("%v unexpected stderr: %q", args, stderr.String())
 	}
 	return out.String()
 }
 
-func decodeRows[T any](t *testing.T, output string) []T {
+func decodeTestJSON[T any](t *testing.T, text string) T {
 	t.Helper()
-	var rows []T
-	if err := json.Unmarshal([]byte(output), &rows); err != nil {
-		t.Fatalf("decode JSON output: %v\n%s", err, output)
+	if !json.Valid([]byte(text)) {
+		t.Fatalf("invalid JSON: %q", text)
 	}
-	return rows
+	var value T
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatalf("decode JSON: %v\n%s", err, text)
+	}
+	return value
+}
+
+// Compare the public JSON fields independently of the CLI's struct tags.
+func requireJSON(t *testing.T, got, want string) {
+	t.Helper()
+	if !reflect.DeepEqual(decodeTestJSON[any](t, got), decodeTestJSON[any](t, want)) {
+		t.Fatalf("got JSON:\n%s\nwant:\n%s", got, want)
+	}
 }
 
 func requireCommandError(t *testing.T, cwd, message string, args ...string) {

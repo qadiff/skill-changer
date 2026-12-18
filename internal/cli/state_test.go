@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -18,34 +19,31 @@ func TestListRolesBeforeLibrarySync(t *testing.T) {
 	assertIncludes(t, verbose, "ROLE", "SKILLS", "INSTRUCTIONS", "review", "code-review", "instructions/review.md")
 	assertIncludes(t, strings.Join(strings.Fields(verbose), " "), " empty (none) - ")
 
-	roles := decodeRows[roleInfo](t, command(t, root, "roles", "--json"))
-	want := []roleInfo{
-		{Name: "backend", Skills: []string{"./backend"}},
-		{Name: "db-debug", Skills: []string{"db-debug"}},
-		{Name: "empty", Skills: []string{}},
-		{Name: "implement", Skills: []string{"implement"}, Instructions: "instructions/implement.md"},
-		{Name: "review", Skills: []string{"backend", "code-review", "review-checklist.md"}, Instructions: "instructions/review.md"},
-	}
-	if !reflect.DeepEqual(roles, want) {
-		t.Fatalf("roles --json = %#v, want %#v", roles, want)
-	}
+	requireJSON(t, command(t, root, "roles", "--json"), `[
+		{"name":"backend","skills":["./backend"]},
+		{"name":"db-debug","skills":["db-debug"]},
+		{"name":"empty","skills":[]},
+		{"name":"implement","skills":["implement"],"instructions":"instructions/implement.md"},
+		{"name":"review","skills":["backend","code-review","review-checklist.md"],"instructions":"instructions/review.md"}
+	]`)
 	requireTreeUnchanged(t, root, before)
 }
 
 func TestStatusJSONShowsAppliedSkills(t *testing.T) {
 	root := testProject(t)
 	before := treeSnapshot(t, root)
-	requireStatusJSON(t, root, worktreeStatus{Roles: []string{}, Skills: []string{}})
+	requireJSON(t, command(t, root, "status", "--json"), fmt.Sprintf(
+		`[{"worktree":%q,"roles":[],"skills":[],"target":""}]`, root))
 	requireTreeUnchanged(t, root, before)
 
 	command(t, root, "load", "review", "implement")
 	before = treeSnapshot(t, root)
-	requireStatusJSON(t, root, worktreeStatus{
-		Roles:   []string{"review", "implement"},
-		Skills:  []string{"backend", "code-review", "implement", "review-checklist.md"},
-		Target:  ".skill",
-		Targets: []string{".skill"},
-	})
+	requireJSON(t, command(t, root, "status", "--json"), fmt.Sprintf(`[{
+		"worktree":%q,
+		"roles":["review","implement"],
+		"skills":["backend","code-review","implement","review-checklist.md"],
+		"target":".skill","targets":[".skill"]
+	}]`, root))
 	requireTreeUnchanged(t, root, before)
 }
 
@@ -81,7 +79,7 @@ func TestStatusJSONFallsBackToFirstManagedTarget(t *testing.T) {
 
 func singleStatus(t *testing.T, out string) worktreeStatus {
 	t.Helper()
-	rows := decodeRows[worktreeStatus](t, out)
+	rows := decodeTestJSON[[]worktreeStatus](t, out)
 	if len(rows) != 1 {
 		t.Fatalf("expected one status row, got %s", out)
 	}

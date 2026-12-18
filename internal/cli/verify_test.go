@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,9 +137,16 @@ func TestStatusVerifyManagedInstructions(t *testing.T) {
 	requireStatusVerification(t, root)
 
 	writeTestFile(t, root, overrideAgents, replaceOnce(t, override, "Report review findings.", "Local review instructions."))
-	requireStatusVerification(t, root,
-		verificationIssue{Path: overrideAgents, Kind: "modified_instructions", Severity: "advisory"})
-	out := verifyStatus(t, root, errVerificationFailed)
+	report := commandResult(t, root, errVerificationFailed, "status", "--verify", "--json")
+	requireJSON(t, report, fmt.Sprintf(`[{
+		"worktree":%q,"roles":["review"],"skills":["backend","code-review","review-checklist.md"],
+		"target":".skill","targets":[".skill"],
+		"verification":{"ok":false,"issues":[{
+			"path":"AGENTS.override.md","kind":"modified_instructions","severity":"advisory",
+			"message":"Generated instructions differ from the applied state. Review the local edits"
+		}]}
+	}]`, root))
+	out := commandResult(t, root, errVerificationFailed, "status", "--verify")
 	assertIncludes(t, out, "WORKTREE", "Verification found discrepancies", "[advisory] "+overrideAgents)
 
 	writeTestFile(t, root, overrideAgents, override+endMarker+"\n")
@@ -223,7 +231,7 @@ func TestStatusVerifyAllWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows := decodeRows[worktreeStatus](t, verifyStatus(t, root, errVerificationFailed, "--json", "--all"))
+	rows := decodeTestJSON[[]worktreeStatus](t, commandResult(t, root, errVerificationFailed, "status", "--verify", "--json", "--all"))
 	if len(rows) != 2 {
 		t.Fatalf("status --all returned %d rows, want 2", len(rows))
 	}
@@ -245,20 +253,9 @@ func requireStatusVerification(t *testing.T, root string, want ...verificationIs
 	if len(want) != 0 {
 		wantErr = errVerificationFailed
 	}
-	row := singleStatus(t, verifyStatus(t, root, wantErr, "--json"))
+	row := singleStatus(t, commandResult(t, root, wantErr, "status", "--verify", "--json"))
 	requireVerification(t, row, want...)
 	return row
-}
-
-func verifyStatus(t *testing.T, root string, wantErr error, flags ...string) string {
-	t.Helper()
-	args := append([]string{"status", "--verify"}, flags...)
-	var out, stderr strings.Builder
-	err := run(root, args, &out, &stderr, "")
-	if err != wantErr || stderr.Len() != 0 {
-		t.Fatalf("%v error = %v, want %v, stderr = %q, stdout = %q", args, err, wantErr, stderr.String(), out.String())
-	}
-	return out.String()
 }
 
 func verificationError(path, kind string) verificationIssue {

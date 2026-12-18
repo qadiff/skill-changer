@@ -153,20 +153,25 @@ func TestRoleImportsPreservePersonalNotes(t *testing.T) {
 }
 
 func TestListRoleInstructionFiles(t *testing.T) {
-	root := configOnlyProject(t, roleFiles)
+	root := configOnlyProject(t, `[defaults]
+mode = "copy"
+[instructions.claude]
+source = "_shared/Claude rules.md"
+mode = "import"
+[roles.audit]
+instructions = "review.md"
+agents = { source = "audit/AGENTS.md" }
+claude = { source = "audit/CLAUDE.md", mode = "import" }
+[roles.codex.agents]
+source = "./audit/AGENTS.md"
+`)
 	assertIncludes(t, command(t, root, "roles", "--verbose"), "AGENTS.md = audit/AGENTS.md (copy)", "CLAUDE.md = audit/CLAUDE.md (import)", "review.md")
-	roles := decodeRows[roleInfo](t, command(t, root, "roles", "--json"))
-	want := instructionConfig{
-		Agents: &instructionFile{Source: "./audit/AGENTS.md", Mode: "copy"},
-		Claude: &instructionFile{Source: "_shared/Claude rules.md", Mode: "import"},
-	}
-	for _, r := range roles {
-		if r.Name == "codex" {
-			if !reflect.DeepEqual(r.instructionConfig, want) {
-				t.Fatalf("unexpected role files: %+v", r)
-			}
-			return
-		}
-	}
-	t.Fatal("missing codex role")
+	requireJSON(t, command(t, root, "roles", "--json"), `[
+		{"name":"audit","skills":[],"instructions":"review.md",
+		 "agents":{"source":"audit/AGENTS.md","mode":"copy"},
+		 "claude":{"source":"audit/CLAUDE.md","mode":"import"}},
+		{"name":"codex","skills":[],
+		 "agents":{"source":"./audit/AGENTS.md","mode":"copy"},
+		 "claude":{"source":"_shared/Claude rules.md","mode":"import"}}
+	]`)
 }

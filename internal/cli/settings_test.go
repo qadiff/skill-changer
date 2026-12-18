@@ -2,11 +2,9 @@ package cli
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
@@ -87,15 +85,7 @@ func parseTestSettings(t *testing.T, path, content string) map[string]any {
 		}
 		return settings
 	}
-	if !json.Valid([]byte(content)) {
-		t.Fatalf("invalid JSON in %s: %q", path, content)
-	}
-	decoder := json.NewDecoder(strings.NewReader(content))
-	decoder.UseNumber()
-	if err := decoder.Decode(&settings); err != nil {
-		t.Fatalf("parse JSON in %s: %v", path, err)
-	}
-	return settings
+	return decodeTestJSON[map[string]any](t, content)
 }
 
 func TestInvalidSettingsLeaveLoadUnapplied(t *testing.T) {
