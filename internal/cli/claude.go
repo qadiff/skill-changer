@@ -34,11 +34,11 @@ func (s *claudeImportState) ownedDigest(root *os.Root) (string, error) {
 	if err != nil || info == nil {
 		return "", err
 	}
-	start, end, err := findClaudeImport(string(data), s.line())
+	block, err := findClaudeImport(string(data), s.line())
 	if err != nil {
 		return "", err
 	}
-	if !s.Created || start != 0 || end != len(data) {
+	if !s.Created || block.line == "" || block.start != 0 || block.end != len(data) {
 		return "", fmt.Errorf("cannot replace %s containing personal instructions", claudeFilename)
 	}
 	return info.digest, nil
@@ -60,22 +60,16 @@ func importBlock(line, newline string) string {
 	return claudeImportBegin + newline + line + newline + claudeImportEnd + newline
 }
 
-// An inherited import block can be removed without taking ownership of the file.
-// Leave links and other non-regular files alone when no ownership was recorded.
-func inheritedClaudeImport(root *os.Root) (*claudeImportState, error) {
-	info, err := root.Lstat(claudeFilename)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, err
-	}
-	return &claudeImportState{}, nil
-}
-
 func prepareClaudeImport(tx *transaction, line string, previous *claudeImportState) (*claudeImportState, error) {
 	if line == "" && previous == nil {
-		return nil, nil
+		// A worktree may inherit a block without its state. Inspect only regular files.
+		info, err := tx.root.Lstat(claudeFilename)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, err
+		}
 	}
 	data, info, err := readWorktreeFile(tx.root, claudeFilename)
 	if err != nil {
@@ -97,22 +91,22 @@ func prepareClaudeImport(tx *transaction, line string, previous *claudeImportSta
 }
 
 func planClaudeImport(body, line string, exists bool, previous *claudeImportState) (string, *claudeImportState, error) {
-	expected := line
+	var expected string
 	if previous != nil {
 		expected = previous.line()
 	}
-	start, end, err := findClaudeImport(body, expected)
+	block, err := findClaudeImport(body, expected)
 	if err != nil {
 		return "", nil, err
 	}
-	if start >= 0 && line == expected {
+	if block.line != "" {
 		if previous == nil {
-			previous = &claudeImportState{Line: line}
+			previous = &claudeImportState{Line: block.line}
 		}
-		return body, previous, nil
-	}
-	if start >= 0 {
-		body = removeImport(body, start, end, previous.Separator)
+		if line == block.line {
+			return body, previous, nil
+		}
+		body = removeImport(body, block.start, block.end, previous.Separator)
 		exists = !previous.Created || body != ""
 	}
 	if line == "" {
@@ -139,23 +133,42 @@ func removeImport(body string, start, end int, separator string) string {
 	return body[:start] + body[end:]
 }
 
-func findClaudeImport(body, line string) (int, int, error) {
+type claudeImportSpan struct {
+	line       string
+	start, end int
+}
+
+func findClaudeImport(body, expected string) (claudeImportSpan, error) {
 	count := strings.Count(body, claudeImportPrefix)
 	if count == 0 {
-		return -1, 0, nil
+		return claudeImportSpan{}, nil
 	}
 	start := strings.Index(body, claudeImportBegin)
 	if count == 2 && start >= 0 && (start == 0 || body[start-1] == '\n') {
 		rest := body[start:]
-		for _, newline := range []string{"\n", "\r\n"} {
-			block := importBlock(line, newline)
-			if strings.HasPrefix(rest, block) {
-				return start, start + len(block), nil
-			}
-			if rest == strings.TrimRight(block, "\r\n") {
-				return start, len(body), nil
+		_, content, _ := strings.Cut(rest, "\n")
+		line, _, _ := strings.Cut(content, "\n")
+		line = strings.TrimSuffix(line, "\r")
+		if matchesClaudeImport(line, expected) {
+			for _, newline := range []string{"\n", "\r\n"} {
+				block := importBlock(line, newline)
+				if strings.HasPrefix(rest, block) {
+					return claudeImportSpan{line, start, start + len(block)}, nil
+				}
+				if rest == strings.TrimSuffix(block, newline) {
+					return claudeImportSpan{line, start, len(body)}, nil
+				}
 			}
 		}
 	}
-	return -1, 0, fmt.Errorf("malformed or colliding skill-changer import markers in %s", claudeFilename)
+	return claudeImportSpan{}, fmt.Errorf("malformed or colliding skill-changer import markers in %s", claudeFilename)
+}
+
+func matchesClaudeImport(line, expected string) bool {
+	if expected != "" {
+		return line == expected
+	}
+	// Generated imports escape spaces and leave the rest of the path literal.
+	path, ok := strings.CutPrefix(line, "@")
+	return ok && path != "" && !strings.ContainsAny(strings.ReplaceAll(path, `\ `, ""), " \r\n\t\\`")
 }

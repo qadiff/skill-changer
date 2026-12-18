@@ -164,7 +164,7 @@ func unloadRoles(tx *transaction, previous loadState, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(preserved.Sections) > 0 {
+	if preserved.hasHistory(tx.root) {
 		if err := tx.stageState(stateFilename, loadState{Version: 1, Instructions: preserved}, previous.file); err != nil {
 			return err
 		}

@@ -91,6 +91,21 @@ func TestStatusVerifyRoleLinksRequireFiles(t *testing.T) {
 		verificationError(claudeFilename, "wrong_link"))
 }
 
+func TestStatusVerifyDetectsOverrideHidingManagedAgents(t *testing.T) {
+	root := instructionProject(t, fileConfig)
+	command(t, root, "load", "extra")
+	assertIncludes(t, readTestFile(t, root, overrideAgents), "Review rules")
+	requireStatusVerification(t, root)
+	command(t, root, "load", "review")
+	writeTestFile(t, root, overrideAgents, "")
+	requireStatusVerification(t, root)
+	writeTestFile(t, root, overrideAgents, "Local override\n")
+	requireStatusVerification(t, root, verificationError(overrideAgents, "hiding_instructions"))
+	requireUnchangedAfterError(t, root, "would hide", "load", "review")
+	command(t, root, "unload")
+	requireStatusVerification(t, root)
+}
+
 func TestStatusVerifyRejectsSymlinkedParents(t *testing.T) {
 	requireSymlinks(t)
 	for _, tc := range []struct{ name, config, parent, kind string }{

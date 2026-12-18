@@ -39,7 +39,7 @@ func (m *instructionMerge) common(basePath string, previous instructionState) (i
 	if err != nil {
 		return info, "", err
 	}
-	if folderInfo == nil {
+	if folderInfo == nil || folder == "" {
 		return info, base.text, nil
 	}
 	if strings.Contains(folder, markerPrefix) {
@@ -48,45 +48,47 @@ func (m *instructionMerge) common(basePath string, previous instructionState) (i
 	if base.path == "" {
 		return info, folder, nil
 	}
-	if base.directory {
-		// A directory contains shared fragments. The project's AGENTS.md
-		// provides independent guidance, not an edited copy of the bundle.
-		if folder == "" || folder == base.text {
-			return info, base.text, nil
+	if !base.directory {
+		// Compare with the original shared file even after upstream updates.
+		anchor := base.text
+		if previous.BaseSource == info.BaseSource && previous.FolderAnchor != nil {
+			anchor = *previous.FolderAnchor
 		}
-		return info, base.text + "\n" + folder, nil
+		if local, related := overlayFolder(anchor, folder); related {
+			info.FolderAnchor = &anchor
+			combined, err := m.text("folder AGENTS.md", local, anchor, base.text)
+			return info, combined, err
+		}
 	}
-
-	// Keep the original comparison point for this folder, even when the shared
-	// source later changes. The local AGENTS.md is still based on that version.
-	anchor := base.text
-	if previous.BaseSource == info.BaseSource && previous.FolderAnchor != nil {
-		anchor = *previous.FolderAnchor
+	// A bundle or a file with no matching lines supplies independent guidance.
+	if base.text == "" || base.text == folder {
+		return info, folder, nil
 	}
-	info.FolderAnchor = &anchor
-	local := overlayFolder(anchor, folder)
-	combined, err := m.text("folder AGENTS.md", local, anchor, base.text)
-	return info, combined, err
+	return info, base.text + "\n" + folder, nil
 }
 
 // Align the existing folder file with the registered original. Matching lines
 // occur once. Folder insertions and replacements take precedence, while
 // shared-only lines are carried forward on the first comparison.
-func overlayFolder(base, folder string) string {
+func overlayFolder(base, folder string) (string, bool) {
 	original := slices.Collect(strings.Lines(base))
 	local := slices.Collect(strings.Lines(folder))
 	matcher := difflib.NewMatcherWithJunk(original, local, false, nil)
 	var combined strings.Builder
+	related := false
 	for _, op := range matcher.GetOpCodes() {
 		lines := original[op.I1:op.I2]
 		if op.Tag == 'i' || op.Tag == 'r' {
 			lines = local[op.J1:op.J2]
 		}
 		for _, line := range lines {
+			if op.Tag == 'e' && strings.TrimSpace(line) != "" {
+				related = true
+			}
 			combined.WriteString(line)
 		}
 	}
-	return combined.String()
+	return combined.String(), related
 }
 
 func (m *instructionMerge) sections(common string, roles map[string]role, order []string, previous map[string]instructionSection) (map[string]instructionSection, error) {

@@ -98,6 +98,107 @@ func TestInstructionsMergeOverlapAndScopeRoleEdits(t *testing.T) {
 	assertExcludes(t, review, "Implement the change.")
 }
 
+func TestCommonEditsFollowTheirAgentsSource(t *testing.T) {
+	root := configOnlyProject(t, `claude = true
+[defaults]
+mode = "copy"
+[roles.review]
+[roles.implement]
+[roles.extra]
+instructions = "extra.md"
+`)
+	writeTestFile(t, root, ".skill-changer/review/AGENTS.md", "Review only.\n")
+	writeTestFile(t, root, ".skill-changer/implement/AGENTS.md", "Make changes.\n")
+	writeTestFile(t, root, "extra.md", "Also run tests.\n")
+
+	edit := func(from, to string) {
+		t.Helper()
+		doc := readTestFile(t, root, overrideAgents)
+		writeTestFile(t, root, overrideAgents, replaceOnce(t, doc, from, to))
+	}
+	command(t, root, "load", "review", "extra")
+	edit("Review only.", "Do not edit.")
+	command(t, root, "load", "implement")
+	requireContents(t, root, folderAgents, "Make changes.\n")
+	absent(t, root, overrideAgents)
+	requireContents(t, root, claudeFilename, expectedImport("@AGENTS.md", "\n"))
+	requireStatusVerification(t, root)
+
+	// An inactive edit can be the only history left on unload.
+	command(t, root, "unload")
+	command(t, root, "load", "implement", "extra")
+	edit("Make changes.", "Implement the fix.")
+	command(t, root, "unload")
+	for _, tc := range []struct{ role, want, other string }{
+		{"review", "Do not edit.", "Implement the fix."},
+		{"implement", "Implement the fix.", "Do not edit."},
+	} {
+		command(t, root, "load", tc.role, "extra")
+		doc := readTestFile(t, root, overrideAgents)
+		assertIncludes(t, doc, tc.want, "Also run tests.")
+		assertExcludes(t, doc, tc.other)
+		requireContents(t, root, claudeFilename, claudeImportBlock)
+		requireStatusVerification(t, root)
+	}
+}
+
+func TestSkillsAloneKeepProjectInstructionsLive(t *testing.T) {
+	for _, agent := range []string{"codex", "both"} {
+		t.Run(agent, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, "library/example/SKILL.md", "Example\n")
+			writeTestFile(t, root, folderAgents, "Project rules.\n")
+			command(t, root, "init", "--agent", agent, "--mode", "copy")
+			command(t, root, "load", "default")
+			absent(t, root, overrideAgents)
+			if agent == "both" {
+				requireContents(t, root, claudeFilename, expectedImport("@AGENTS.md", "\n"))
+				removeTestFile(t, root, folderAgents)
+				requireStatusVerification(t, root, verificationError(claudeFilename, "broken_claude_import"))
+			} else {
+				absent(t, root, claudeFilename)
+			}
+			writeTestFile(t, root, folderAgents, "New rules.\n")
+			writeTestFile(t, root, overrideAgents, "Personal override.\n")
+			command(t, root, "load", "default")
+			command(t, root, "unload")
+			requireContents(t, root, folderAgents, "New rules.\n")
+			requireContents(t, root, overrideAgents, "Personal override.\n")
+			absent(t, root, claudeFilename, stateFilename)
+		})
+	}
+}
+
+func TestIndependentFolderAndSharedInstructions(t *testing.T) {
+	root := configOnlyProject(t, "agents_base = 'shared.md'\n[roles.review]\n")
+	writeTestFile(t, root, folderAgents, "# Project\n\nWrite in Japanese.\n")
+	for _, rule := range []string{"Run tests.", "Run all checks."} {
+		writeTestFile(t, root, "shared.md", "# Shared\n\n"+rule+"\n")
+		command(t, root, "load", "review")
+		doc := readTestFile(t, root, overrideAgents)
+		assertIncludes(t, doc, "# Shared\n\n"+rule+"\n\n# Project\n\nWrite in Japanese.")
+	}
+}
+
+func TestUnloadKeepsFolderComparisonPoint(t *testing.T) {
+	root := configOnlyProject(t, "agents_base = 'shared.md'\n[roles.review]\n")
+	const original = "# Rules\nOld command.\n"
+	writeTestFile(t, root, folderAgents, original)
+	writeTestFile(t, root, "shared.md", original)
+	command(t, root, "load", "review")
+	writeTestFile(t, root, "shared.md", "# Rules\nNew command.\n")
+	command(t, root, "load", "review")
+	updated := readTestFile(t, root, overrideAgents)
+	assertIncludes(t, updated, "New command.")
+	command(t, root, "unload")
+	absent(t, root, overrideAgents)
+	requireStatusVerification(t, root)
+	assertIncludes(t, command(t, root, "unload"), "Nothing loaded")
+	command(t, root, "load", "review")
+	requireContents(t, root, overrideAgents, updated)
+	requireContents(t, root, folderAgents, original)
+}
+
 func TestUnloadRemovesEmptyGeneratedOverride(t *testing.T) {
 	root := testProject(t)
 	writeTestFile(t, root, overrideAgents, generatedHeader+"\n")

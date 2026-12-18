@@ -64,6 +64,15 @@ func (next *instructionState) placeClaude(tx *transaction, previous instructionS
 		line = claudeImportLine
 	case followAgents && next.Files[folderAgents] != "":
 		line = "@" + folderAgents
+	case followAgents && previous.Files[folderAgents] == "":
+		// A project AGENTS.md stays live when there is nothing to compose.
+		info, err := inspectPath(tx.root, folderAgents)
+		if err != nil {
+			return err
+		}
+		if info != nil && info.Mode().IsRegular() {
+			line = "@" + folderAgents
+		}
 	}
 	if old == "" {
 		var err error

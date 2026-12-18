@@ -73,8 +73,9 @@ skills = ["backend", { name = "frontend", mode = "copy" }]
 
 - この例のスキル名と指示書の `source` はライブラリからの相対パスです。個別の `mode` を省略すると `[defaults]` の `mode` が適用されます。どちらも省略した場合は `link` です。従来の `skill_mode` はスキルの既定値だけを上書きします。同じスキルを複数のロールで選ぶ場合は配置方法をそろえてください。
 - `link` では配置先から元ファイルを編集できます。`copy` は独立したファイルやディレクトリを作ります。どちらも管理外の既存ファイルは上書きしません。コピーに手元の変更があると、更新や削除を中止することがあります。
-- `import` は `CLAUDE.md` 専用です。`CLAUDE.md` の手書き部分を残し、目印の付いた参照だけを管理します。ロールごとに生成した指示を参照する場合は `[instructions.claude]` を省き、従来の `claude = true` を使います。合成が不要で `AGENTS.md` を直接配置するときは、こちらも `@AGENTS.md` を参照します。
-- 共通の指示書をそのまま配置する場合は `[instructions.agents]`、手元の指示書と合成する場合は従来の `agents_base` を使います。ロールに `instructions = "…"` を指定すると、[Codex が優先する](https://developers.openai.com/codex/guides/agents-md/) `AGENTS.override.md` に共通部分も含めます。元ファイルを編集したら、再度 `load` して合成結果を更新してください。
+- `import` は `CLAUDE.md` 専用です。新しい worktree に引き継いだファイルでも、`load` と `unload` は目印の付いた参照だけを更新・削除し、手書き部分を残します。
+- Claude にも Codex と同じ指示を渡すには `[instructions.claude]` を省き、`claude = true` を使います。合成した指示があれば `@AGENTS.override.md`、なければ既存の `AGENTS.md` やロールで配置した `AGENTS.md` を直接参照します。スキルだけを選んだ場合、手元の `AGENTS.md` からコピーを生成しません。
+- 共通の指示書をそのまま配置する場合は `[instructions.agents]`、手元の `AGENTS.md` と合成する場合は `agents_base` を使います。ディレクトリを指定した場合や、ファイル同士で空行以外に一致する行がない場合は、共通の指示の後に手元の指示を加えます。一致する行がある場合は、手元の編集を優先して共通の指示の更新を取り込みます。`unload` 後も次回の合成に必要な比較元を保存します。
 
 ### ロールごとに指示書を切り替える
 
@@ -98,7 +99,7 @@ claude = { mode = "import" }
 ```
 
 - ファイルごとに、ロールで明示した `source`、ロールフォルダの同名ファイル、共通設定の順で選びます。`agents = { source = "review/AGENTS.md" }` はライブラリを参照します。`.skill-changer/` で始まるパスはプロジェクトからの相対パスです。`mode` を省略するとロール専用ファイルには `[defaults]` が適用されます。
-- 既存の `AGENTS.md` に指示を足したい場合は、ロールフォルダに `instructions.md` を置きます。`load` は共通の指示と合成して `AGENTS.override.md` を生成します。ロールに `instructions` を明示した場合はそのパスが優先されます。
+- 既存の `AGENTS.md` に指示を足したい場合は、ロールフォルダに `instructions.md` を置きます。`load` は共通の指示と合成して [Codex が優先する](https://developers.openai.com/codex/guides/agents-md/) `AGENTS.override.md` を生成します。ロールに `instructions` を明示した場合はそのパスが優先されます。元ファイルを編集したら再度 `load` してください。
 - 複数のロールを選ぶ場合、片方のロールで `agents`、もう片方で `claude` を指定できます。同じ配置先に異なる `source` や `mode` を指定すると、配置前にエラーになります。
 - `skill-changer roles --verbose` または `roles --json` で、各ロールを単独で選んだときの指示書と配置方法を確認できます。
 
@@ -106,11 +107,11 @@ claude = { mode = "import" }
 
 ## 適用状態を確認する
 
-`skill-changer status` は最後に適用した role を表示します。`skill-changer status --verify` でコピーしたスキル、シンボリックリンク、生成した指示、Claude 用の参照を実ファイルと照合できます。全 worktree をまとめて確認するには `skill-changer status --all --verify --json` を使います。結果は各 worktree の `verification.ok` と `verification.issues` に入ります。指示の手編集に関する注意も含め、差異があれば終了コードは 1 です。
+`skill-changer status` は最後に適用した role を表示します。`skill-changer status --verify` でコピーしたスキル、シンボリックリンク、生成した指示、Claude 用の参照を実ファイルと照合できます。直接配置した `AGENTS.md` が後から追加された `AGENTS.override.md` に隠れている場合も報告します。全 worktree をまとめて確認するには `skill-changer status --all --verify --json` を使います。結果は各 worktree の `verification.ok` と `verification.issues` に入ります。指示の手編集に関する注意も含め、差異があれば終了コードは 1 です。
 
-既定のリンク方式でスキルを編集するとライブラリにも反映されます。`AGENTS.override.md` は生成ファイルで、セクションの編集はその worktree に保存されます。管理状態がない場合、`load` は生成ファイルのセクションを復元し、元の指示との照合を促すメッセージを表示します。手書きの `CLAUDE.md` を Git で管理したい場合、`init --agent claude` や `both` では `--gitignore` を省き、表示された除外候補を確認してください。
+既定のリンク方式でスキルを編集するとライブラリにも反映されます。生成した `AGENTS.override.md` の編集はその worktree に保存されます。共通部分の編集は指示書の参照元ごとに、ロールの追加指示の編集はロールごとに復元します。管理状態がない場合、`load` は生成ファイルのセクションを復元し、元の指示との照合を促すメッセージを表示します。手書きの `CLAUDE.md` を Git で管理したい場合、`init --agent claude` や `both` では `--gitignore` を省き、表示された除外候補を確認してください。
 
-`sync` はコピー元の各階層で `.git` と `.skill-changer` を除外します。同期先のスキル内にこれらがある場合は、削除を防ぐため処理を停止します。NUL を含まない UTF-8 テキストの LF と CRLF は同じ改行として比較します。改行だけの違いなら同期先を維持し、更新が必要な場合はコピー元の内容をそのまま配置します。
+`sync` はコピー元の各階層で `.git` と `.skill-changer` を除外します。同期先のスキル内にこれらがある場合は、削除を防ぐため処理を停止します。NUL を含まない UTF-8 テキストの LF と CRLF は同じ改行として比較します。同じスキル内でも、改行だけが違うファイルは同期先の改行を維持し、内容が変わったファイルはコピー元の内容をそのまま配置します。
 
 ## ライセンス
 

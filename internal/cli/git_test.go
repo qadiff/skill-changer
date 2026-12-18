@@ -40,6 +40,61 @@ func TestWorktreeAddAndStatusUseIndependentRoles(t *testing.T) {
 	}
 }
 
+func TestWorktreeRecoversInheritedClaudeImport(t *testing.T) {
+	root := gitTestProject(t)
+	writeTestFile(t, root, configFilename, testConfig+`
+[roles.review.claude]
+mode = "import"
+
+[roles.audit.claude]
+mode = "import"
+
+[roles.writer.claude]
+source = ".skill-changer/review/CLAUDE.md"
+mode = "copy"
+`)
+	writeTestFile(t, root, ".skill-changer/review/CLAUDE.md", "Review instructions\n")
+	writeTestFile(t, root, ".skill-changer/audit/CLAUDE.md", "Audit instructions\n")
+	command(t, root, "load", "review")
+	const review = "@.skill-changer/review/CLAUDE.md"
+	requireContents(t, root, claudeFilename, expectedImport(review, "\n"))
+	gitTest(t, root, "add", configFilename, claudeFilename, ".skill-changer")
+	gitTest(t, root, "-c", "user.name=Skill Changer", "-c", "user.email=skill@example.invalid",
+		"commit", "--quiet", "-m", "Track Claude instructions")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		line string
+	}{
+		{"disabled", []string{"load", "implement"}, ""},
+		{"unload without state", []string{"unload"}, ""},
+		{"different import", []string{"load", "audit"}, "@.skill-changer/audit/CLAUDE.md"},
+		{"same import", []string{"load", "review"}, review},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			linked := filepath.Join(t.TempDir(), "linked")
+			gitTest(t, root, "worktree", "add", "--detach", linked)
+			absent(t, linked, stateFilename, overrideAgents)
+			requireContents(t, linked, claudeFilename, expectedImport(review, "\n"))
+
+			command(t, linked, tc.args...)
+			want := ""
+			if tc.line != "" {
+				want = expectedImport(tc.line, "\n")
+				requireStatusVerification(t, linked)
+			}
+			requireContents(t, linked, claudeFilename, want)
+			if tc.line != "" {
+				requireUnchangedAfterError(t, linked, "personal instructions", "load", "writer")
+			}
+			command(t, linked, "unload")
+			requireContents(t, linked, claudeFilename, "")
+		})
+	}
+	requireContents(t, root, claudeFilename, expectedImport(review, "\n"))
+}
+
 func TestWorktreeAddRejectsIncompleteArguments(t *testing.T) {
 	root := t.TempDir()
 	const synopsis = "skill-changer worktree add --role <role> [--role <role> ...] <git worktree add arguments>"

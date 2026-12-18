@@ -34,7 +34,7 @@ func verifyAppliedState(root *os.Root, state loadState) *statusVerification {
 	}
 	result.verifyOverride(root, state)
 	if state.Instructions.Claude != nil {
-		result.verifyClaude(root, state.Instructions.Claude.line())
+		result.verifyClaude(root, state.Instructions)
 	}
 	result.OK = len(result.Issues) == 0
 	return result
@@ -114,7 +114,7 @@ func inspectRecordedLinkTarget(target string) (fs.FileInfo, error) {
 
 func (v *statusVerification) verifyOverride(root *os.Root, state loadState) {
 	expected := appliedOverrideDigest(state)
-	if expected == "" {
+	if expected == "" && state.Instructions.Files[folderAgents] == "" {
 		return
 	}
 	data, info, err := readWorktreeFile(root, overrideAgents)
@@ -123,14 +123,20 @@ func (v *statusVerification) verifyOverride(root *os.Root, state loadState) {
 		v.addError(overrideAgents, "unverifiable_instructions", err.Error())
 		return
 	case info == nil:
-		v.addError(overrideAgents, "missing_instructions", "Generated instructions file is missing")
+		if expected != "" {
+			v.addError(overrideAgents, "missing_instructions", "Generated instructions file is missing")
+		}
 		return
 	}
 	text, err := normalizeMarkdown(overrideAgents, data)
-	if err == nil && overrideDigest(text) == expected {
-		return
-	}
 	if err == nil {
+		if overrideDigest(text) == expected {
+			return
+		}
+		if expected == "" {
+			v.addError(overrideAgents, "hiding_instructions", "Unexpected AGENTS.override.md hides the managed AGENTS.md")
+			return
+		}
 		err = checkOverrideStructure(text, state.Instructions.Sections)
 	}
 	if err != nil {
@@ -168,7 +174,8 @@ func checkOverrideStructure(text string, expected map[string]instructionSection)
 	return nil
 }
 
-func (v *statusVerification) verifyClaude(root *os.Root, line string) {
+func (v *statusVerification) verifyClaude(root *os.Root, instructions instructionState) {
+	line := instructions.Claude.line()
 	data, info, err := readWorktreeFile(root, claudeFilename)
 	if err != nil {
 		v.addError(claudeFilename, "unverifiable_claude_import", err.Error())
@@ -178,13 +185,15 @@ func (v *statusVerification) verifyClaude(root *os.Root, line string) {
 		v.addError(claudeFilename, "missing_claude_import", "CLAUDE.md is missing")
 		return
 	}
-	start, _, err := findClaudeImport(string(data), line)
+	block, err := findClaudeImport(string(data), line)
 	switch {
 	case err != nil:
 		v.addError(claudeFilename, "invalid_claude_import", err.Error())
-	case start < 0:
+	case block.line == "":
 		v.addError(claudeFilename, "missing_claude_import", "Managed import "+line+" is missing")
-	case line != claudeImportLine && line != "@"+folderAgents: // Managed files are verified separately.
+	case line == claudeImportLine || line == "@"+folderAgents && instructions.Files[folderAgents] != "":
+		return // Managed files are verified separately.
+	default:
 		source := strings.ReplaceAll(strings.TrimPrefix(line, "@"), `\ `, " ")
 		info, err := os.Lstat(pathFrom(root.Name(), source))
 		if err != nil || !info.Mode().IsRegular() {
