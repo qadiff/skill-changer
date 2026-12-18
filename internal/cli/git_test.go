@@ -112,8 +112,13 @@ func initTestGitRepo(t *testing.T, root string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("Git is required for the worktree integration test")
 	}
-	gitTest(t, root, "init", "--quiet", "-b", "main")
-	gitTest(t, root, "config", "--local", "core.hooksPath", filepath.Join(root, ".git", "hooks"))
+	// Keep user ignore rules, line endings and hooks out of fixture commits.
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	gitTest(t, root, "init", "--quiet", "--template=", "-b", "main")
 }
 
 func gitTestProject(t *testing.T) string {
@@ -122,7 +127,7 @@ func gitTestProject(t *testing.T) string {
 	initTestGitRepo(t, root)
 	gitTest(t, root, "add", ".")
 	gitTest(t, root, "-c", "user.name=Skill Changer", "-c", "user.email=skill@example.invalid",
-		"-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial")
+		"commit", "--quiet", "-m", "Initial")
 	return root
 }
 
