@@ -161,12 +161,8 @@ func TestStatusVerifyInstructionsOwnership(t *testing.T) {
 	writeTestFile(t, root, claudeFilename, "My notes\n")
 	requireStatusVerification(t, root)
 
-	override := readTestFile(t, root, overrideAgents)
-	override = strings.NewReplacer(
-		"Report review findings.", "Local review instructions.",
-		"Keep examples current.", "Local common instructions.",
-	).Replace(override)
-	writeTestFile(t, root, overrideAgents, override)
+	editOverride(t, root, "Report review findings.", "Local review instructions.")
+	editOverride(t, root, "Keep examples current.", "Local common instructions.")
 	command(t, root, "unload")
 	saved := readTestState(t, openTestRoot(t, root)).Instructions
 	assertIncludes(t, saved.Sections["review"].Applied, "Local review instructions.")
@@ -178,14 +174,13 @@ func TestStatusVerifyInstructionsOwnership(t *testing.T) {
 func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "review")
-	override := readTestFile(t, root, overrideAgents)
-	writeTestFile(t, root, overrideAgents, replaceOnce(t, override, "Report review findings.", "Local review instructions."))
+	editOverride(t, root, "Report review findings.", "Local review instructions.")
 	config := replaceOnce(t, testConfig, "instructions = \"instructions/review.md\"\n", "")
 	writeTestFile(t, root, configFilename, config)
 	command(t, root, "load", "review")
 
 	assertIncludes(t, readTestFile(t, root, stateFilename), "Local review instructions.")
-	override = readTestFile(t, root, overrideAgents)
+	override := readTestFile(t, root, overrideAgents)
 	assertExcludes(t, override, "Local review instructions.")
 	requireStatusVerification(t, root)
 	writeTestFile(t, root, overrideAgents, replaceOnce(t, override, "Keep examples current.", "Local common instructions."))

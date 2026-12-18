@@ -10,13 +10,18 @@ import (
 )
 
 type instructionState struct {
-	Files          map[string]string             `json:"files,omitempty"`
-	BaseSource     string                        `json:"base_source,omitempty"`
-	BaseEdits      map[string]instructionSection `json:"base_edits,omitempty"` // Inactive common sections, keyed by source.
-	FolderAnchor   *string                       `json:"folder_anchor,omitempty"`
-	Sections       map[string]instructionSection `json:"sections,omitempty"`
-	OverrideDigest *string                       `json:"override_digest,omitempty"` // Nil for older manifests, empty when nothing was generated.
-	Claude         *claudeImportState            `json:"claude,omitempty"`
+	Files map[string]string `json:"files,omitempty"`
+	instructionHistory
+	OverrideDigest *string            `json:"override_digest,omitempty"` // Nil for older manifests, empty when nothing was generated.
+	Claude         *claudeImportState `json:"claude,omitempty"`
+}
+
+// Merge history survives unload independently of file ownership.
+type instructionHistory struct {
+	BaseSource   string                        `json:"base_source,omitempty"`
+	BaseEdits    map[string]instructionSection `json:"base_edits,omitempty"` // Inactive common sections, keyed by source.
+	FolderAnchor *string                       `json:"folder_anchor,omitempty"`
+	Sections     map[string]instructionSection `json:"sections,omitempty"`
 }
 
 func (s instructionState) valid() bool {
@@ -76,10 +81,11 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	if err != nil {
 		return preparedInstructions{}, fmt.Errorf("instructions.claude: %w", err)
 	}
-	next := instructionState{BaseSource: agentsFile.source}
-	order := cfg.sectionOrder(selected)
-	if selected.files.Agents == nil && len(order) != 0 {
-		next, common, err = merge.common(cfg.AgentsBase, previous)
+	var next instructionState
+	if selected.files.Agents != nil {
+		next.BaseSource = agentsFile.source
+	} else if len(selected.sectionOrder) != 0 {
+		next.instructionHistory, common, err = merge.common(cfg.AgentsBase, previous)
 		if err != nil {
 			return preparedInstructions{}, err
 		}
@@ -88,11 +94,11 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 		return preparedInstructions{}, err
 	}
 	override.selectBase(previous, &next)
-	next.Sections, err = merge.sections(common, cfg.Roles, order, override.sections)
+	next.Sections, err = merge.sections(common, cfg.Roles, selected.sectionOrder, override.sections)
 	if err != nil {
 		return preparedInstructions{}, err
 	}
-	if err := override.apply(tx, &next, order); err != nil {
+	if err := override.apply(tx, &next, selected.sectionOrder); err != nil {
 		return preparedInstructions{}, err
 	}
 	if err := next.placeClaude(tx, previous, claudeFile, cfg.Claude); err != nil {
@@ -104,16 +110,6 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 		outputs: changePaths(tx.changes[firstChange:]),
 		notes:   merge.notes,
 	}, nil
-}
-
-// A skills-only role leaves a handwritten AGENTS.md live in the worktree.
-func (cfg config) sectionOrder(selected roleSelection) []string {
-	if selected.files.Agents != nil || cfg.AgentsBase != "" || slices.ContainsFunc(selected.names, func(name string) bool {
-		return cfg.Roles[name].Instructions != ""
-	}) {
-		return instructionOrder(selected.names)
-	}
-	return nil
 }
 
 // The generated document has a single common section. Save its edits with
@@ -184,7 +180,7 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 	if err := override.stage(tx, ""); err != nil {
 		return instructionState{}, err
 	}
-	var cleared instructionState
+	cleared := instructionState{instructionHistory: previous.instructionHistory}
 	if err := cleared.place(tx, folderAgents, itemSource{}, previous.Files[folderAgents]); err != nil {
 		return instructionState{}, err
 	}
@@ -192,16 +188,12 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 		return instructionState{}, err
 	}
 
-	// Keep edits and merge history, without retaining ownership of any files.
 	cleared.Sections = make(map[string]instructionSection)
 	override.preserveEdits(cleared.Sections)
-	cleared.BaseEdits = previous.BaseEdits
-	cleared.BaseSource = previous.BaseSource
-	cleared.FolderAnchor = previous.FolderAnchor
 	return cleared, nil
 }
 
-func (s instructionState) hasHistory(root *os.Root) bool {
+func (s instructionHistory) hasHistory(root *os.Root) bool {
 	if len(s.Sections) != 0 || len(s.BaseEdits) != 0 {
 		return true
 	}
@@ -242,17 +234,19 @@ func readInstructionOverride(root *os.Root, previous map[string]instructionSecti
 	if err != nil {
 		return instructionOverride{}, fmt.Errorf("%s: %w", overrideAgents, err)
 	}
-	// Even without state, the generated file may contain local edits.
+	// Without state all sections are recoverable, including local edits.
+	if len(previous) != 0 {
+		if name, ok := unexpectedSection(sections, previous); ok {
+			return instructionOverride{}, fmt.Errorf("%s: unexpected instruction section %q", overrideAgents, name)
+		}
+	}
 	override := instructionOverride{
 		text: text, info: info, owned: sections != nil,
 		sections: make(map[string]instructionSection, len(previous)),
 	}
 	maps.Copy(override.sections, previous)
 	for name, applied := range sections {
-		section, known := previous[name]
-		if !known && len(previous) != 0 {
-			return instructionOverride{}, fmt.Errorf("%s: unexpected instruction section %q", overrideAgents, name)
-		}
+		section := previous[name]
 		section.Applied = applied
 		override.sections[name] = section
 	}

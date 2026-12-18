@@ -1,5 +1,7 @@
 package cli
 
+import "os"
+
 func (file *instructionFile) usesLibrary() bool {
 	return file != nil && !isRolePath(file.Source)
 }
@@ -51,31 +53,11 @@ func (next *instructionState) placeClaude(tx *transaction, previous instructionS
 		}
 		return next.place(tx, claudeFilename, input, old)
 	}
-	// Explicit Claude imports take precedence over the legacy claude = true setting.
-	var line string
-	switch {
-	case input.mode == modeImport:
-		var err error
-		line, err = claudeSourceLine(tx.root.Name(), input.source)
-		if err != nil {
-			return err
-		}
-	case followAgents && next.OverrideDigest != nil && *next.OverrideDigest != "":
-		line = claudeImportLine
-	case followAgents && next.Files[folderAgents] != "":
-		line = "@" + folderAgents
-	case followAgents && previous.Files[folderAgents] == "":
-		// A project AGENTS.md stays live when there is nothing to compose.
-		info, err := inspectPath(tx.root, folderAgents)
-		if err != nil {
-			return err
-		}
-		if info != nil && info.Mode().IsRegular() {
-			line = "@" + folderAgents
-		}
+	line, err := next.claudeLine(tx.root, previous, input, followAgents)
+	if err != nil {
+		return err
 	}
 	if old == "" {
-		var err error
 		next.Claude, err = prepareClaudeImport(tx, line, previous.Claude)
 		return err
 	}
@@ -86,6 +68,27 @@ func (next *instructionState) placeClaude(tx *transaction, previous instructionS
 		plan.content = []byte(importBlock(line, "\n"))
 		next.Claude = &claudeImportState{Created: true, Line: line}
 	}
-	_, _, err := tx.planner(digestWithPermissions).prepareItem(claudeFilename, plan)
+	_, _, err = tx.planner(digestWithPermissions).prepareItem(claudeFilename, plan)
 	return err
+}
+
+func (next instructionState) claudeLine(root *os.Root, previous instructionState, input itemSource, followAgents bool) (string, error) {
+	switch {
+	case input.mode == modeImport:
+		return claudeSourceLine(root.Name(), input.source)
+	case !followAgents:
+		return "", nil
+	case next.OverrideDigest != nil && *next.OverrideDigest != "":
+		return claudeImportLine, nil
+	case next.Files[folderAgents] != "":
+		return "@" + folderAgents, nil
+	case previous.Files[folderAgents] != "":
+		return "", nil // The managed AGENTS.md is being removed.
+	}
+	// A project AGENTS.md stays live when there is nothing to compose.
+	info, err := inspectPath(root, folderAgents)
+	if err != nil || info == nil || !info.Mode().IsRegular() {
+		return "", err
+	}
+	return "@" + folderAgents, nil
 }

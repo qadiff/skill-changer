@@ -109,6 +109,19 @@ func parseInstructions(text string) (map[string]string, error) {
 	return sections, nil
 }
 
+// The common section has an empty name. Report the first unknown name
+// consistently, even when multiple markers have changed.
+func unexpectedSection(sections map[string]string, known map[string]instructionSection) (string, bool) {
+	var first string
+	found := false
+	for name := range sections {
+		if _, ok := known[name]; !ok && (!found || name < first) {
+			first, found = name, true
+		}
+	}
+	return first, found
+}
+
 func normalizeMarkdown(path string, data []byte) (string, error) {
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return "", fmt.Errorf("%s: instructions must be UTF-8 text", path)

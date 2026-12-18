@@ -129,19 +129,18 @@ func (v *statusVerification) verifyOverride(root *os.Root, state loadState) {
 		return
 	}
 	text, err := normalizeMarkdown(overrideAgents, data)
-	if err == nil {
-		if overrideDigest(text) == expected {
-			return
-		}
-		if expected == "" {
-			v.addError(overrideAgents, "hiding_instructions", "Unexpected AGENTS.override.md hides the managed AGENTS.md")
-			return
-		}
-		err = checkOverrideStructure(text, state.Instructions.Sections)
-	}
-	if err != nil {
+	switch {
+	case err != nil:
 		v.addError(overrideAgents, "invalid_instructions", err.Error())
-	} else {
+	case overrideDigest(text) == expected:
+		return
+	case expected == "":
+		v.addError(overrideAgents, "hiding_instructions", "Unexpected AGENTS.override.md hides the managed AGENTS.md")
+	default:
+		if err := checkOverrideStructure(text, state.Instructions.Sections); err != nil {
+			v.addError(overrideAgents, "invalid_instructions", err.Error())
+			return
+		}
 		v.Issues = append(v.Issues, verificationIssue{overrideAgents, "modified_instructions", "advisory",
 			"Generated instructions differ from the applied state. Review the local edits"})
 	}
@@ -166,10 +165,8 @@ func checkOverrideStructure(text string, expected map[string]instructionSection)
 	if sections == nil {
 		return fmt.Errorf("generated instructions header is missing")
 	}
-	for _, name := range sortedKeys(sections) {
-		if _, exists := expected[name]; !exists {
-			return fmt.Errorf("unexpected generated instruction section %q", name)
-		}
+	if name, ok := unexpectedSection(sections, expected); ok {
+		return fmt.Errorf("unexpected generated instruction section %q", name)
 	}
 	return nil
 }

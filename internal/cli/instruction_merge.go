@@ -20,9 +20,9 @@ type instructionMerge struct {
 	notes    []string
 }
 
-func (m *instructionMerge) common(basePath string, previous instructionState) (instructionState, string, error) {
+func (m *instructionMerge) common(basePath string, previous instructionState) (instructionHistory, string, error) {
 	root := m.root
-	var info instructionState
+	var info instructionHistory
 	var base instructionSource
 	if basePath != "" {
 		var err error
@@ -96,11 +96,7 @@ func (m *instructionMerge) sections(common string, roles map[string]role, order 
 	for _, name := range order {
 		label, desired := "common instructions", common
 		if name != "" {
-			source := roles[name].Instructions
-			if source == "" {
-				continue
-			}
-			input, err := m.source(source, false)
+			input, err := m.source(roles[name].Instructions, false)
 			if err != nil {
 				return nil, fmt.Errorf("role %q instructions: %w", name, err)
 			}

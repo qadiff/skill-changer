@@ -106,8 +106,9 @@ instructions = "review.md"
 	command(t, root, "load", "explicit")
 	requireContents(t, root, folderAgents, "Shared rules\r\n")
 	requireContents(t, root, claudeFilename, "Custom Claude\n")
-	assertIncludes(t, readTestFile(t, root, overrideAgents), "Review rules")
-	assertExcludes(t, readTestFile(t, root, overrideAgents), "Unused")
+	doc := readTestFile(t, root, overrideAgents)
+	assertIncludes(t, doc, "Review rules")
+	assertExcludes(t, doc, "Unused")
 	command(t, root, "load", "extra")
 	requireContents(t, root, folderAgents, "Shared rules\r\n")
 }

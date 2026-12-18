@@ -8,9 +8,10 @@ import (
 )
 
 type roleSelection struct {
-	names  []string
-	skills itemSources
-	files  instructionConfig
+	names        []string
+	skills       itemSources
+	files        instructionConfig
+	sectionOrder []string
 }
 
 func (cfg *config) prepareLoad(root string, requested []string) (roleSelection, error) {
@@ -27,6 +28,7 @@ func (cfg *config) prepareLoad(root string, requested []string) (roleSelection, 
 	}
 
 	result := roleSelection{files: files}
+	var supplements []string
 	seen := make(map[string]bool)
 	skills := make(selectedSkills)
 	for _, name := range requested {
@@ -39,6 +41,9 @@ func (cfg *config) prepareLoad(root string, requested []string) (roleSelection, 
 		}
 		seen[name] = true
 		result.names = append(result.names, name)
+		if r.Instructions != "" {
+			supplements = append(supplements, name)
+		}
 		for _, skill := range r.skills {
 			if err := skills.add(cfg, name, skill); err != nil {
 				return roleSelection{}, err
@@ -48,6 +53,10 @@ func (cfg *config) prepareLoad(root string, requested []string) (roleSelection, 
 	// Keep skill and role validation ahead of instruction conflicts.
 	if conflict != nil {
 		return roleSelection{}, conflict
+	}
+	// Skills alone leave handwritten project instructions live in AGENTS.md.
+	if files.Agents != nil || cfg.AgentsBase != "" || len(supplements) != 0 {
+		result.sectionOrder = instructionOrder(supplements)
 	}
 	result.skills = make(itemSources, len(skills))
 	for _, skill := range skills {

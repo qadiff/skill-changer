@@ -98,8 +98,9 @@ instructions = "review.md"
 	command(t, root, "load", "standard")
 	requireContents(t, root, claudeFilename, claudeImportBlock)
 	command(t, root, "load", "audit")
-	assertIncludes(t, readTestFile(t, root, overrideAgents), "Audit for Codex", "Review rules")
-	assertExcludes(t, readTestFile(t, root, overrideAgents), "Shared rules")
+	doc := readTestFile(t, root, overrideAgents)
+	assertIncludes(t, doc, "Audit for Codex", "Review rules")
+	assertExcludes(t, doc, "Shared rules")
 	writeTestFile(t, root, "library/audit/AGENTS.md", "Edited Codex\n")
 	writeTestFile(t, root, "library/audit/CLAUDE.md", "Edited Claude\n")
 	requireContents(t, root, folderAgents, "Edited Codex\n")
@@ -107,8 +108,9 @@ instructions = "review.md"
 	command(t, root, "load", "standard")
 	absent(t, root, folderAgents)
 	requireContents(t, root, claudeFilename, claudeImportBlock)
-	assertIncludes(t, readTestFile(t, root, overrideAgents), "Shared rules")
-	assertExcludes(t, readTestFile(t, root, overrideAgents), "Audit for Codex", "Review rules")
+	doc = readTestFile(t, root, overrideAgents)
+	assertIncludes(t, doc, "Shared rules")
+	assertExcludes(t, doc, "Audit for Codex", "Review rules")
 }
 
 func TestRoleInstructionConflictsAreAtomic(t *testing.T) {

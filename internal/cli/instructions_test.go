@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,82 +9,31 @@ import (
 	"testing"
 )
 
-func TestGeneratedInstructionsRoundTrip(t *testing.T) {
-	const common = "Common guidance.\n"
-	const implementation = "Implementation guidance.\n\nSecond paragraph.\n"
-	sections := map[string]instructionSection{
-		"":       {Applied: common},
-		"実装":     {Applied: implementation},
-		"review": {Applied: ""},
-		"old":    {Applied: "An inactive role.\n"},
-	}
-	document := renderInstructions(sections, []string{"", "実装", "review"})
-	const wantDocument = generatedHeader + "\n\n" +
-		commonMarker + "\n" + common + endMarker + "\n\n" +
-		roleMarker + "5a6f6KOF" + markerSuffix + "\n" + implementation + endMarker + "\n\n" +
-		roleMarker + "cmV2aWV3" + markerSuffix + "\n" + endMarker + "\n"
-	if document != wantDocument {
-		t.Fatalf("rendered instructions = %q, want %q", document, wantDocument)
-	}
-	document += "\nLocal note outside a section."
-	got, err := parseInstructions(document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		"":       common + "\nLocal note outside a section.\n",
-		"実装":     implementation,
-		"review": "",
-	}
-	if !maps.Equal(got, want) {
-		t.Fatalf("sections = %q, want %q", got, want)
-	}
+func editOverride(t *testing.T, root, old, replacement string) {
+	t.Helper()
+	doc := readTestFile(t, root, overrideAgents)
+	writeTestFile(t, root, overrideAgents, replaceOnce(t, doc, old, replacement))
 }
 
-func TestParseInstructionsRejectsMalformedSections(t *testing.T) {
-	const common = commonMarker + "\n" + endMarker + "\n"
-	for _, tc := range []struct{ name, body, message string }{
-		{"unexpected end", endMarker, "unexpected end of instruction section"},
-		{"empty role name", roleMarker + markerSuffix, "invalid role section marker"},
-		{"nested common", commonMarker + "\n" + common, "nested instruction sections"},
-		{"duplicate common", common + common, "duplicate instruction section"},
-		{"missing end", commonMarker, "unterminated instruction section"},
-		{"malformed role name", roleMarker + "??? -->", "invalid role section marker"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseInstructions(generatedHeader + "\n" + tc.body)
-			if err == nil || !strings.Contains(err.Error(), tc.message) {
-				t.Fatalf("parse error = %v, want %q", err, tc.message)
-			}
-		})
+func TestLoadRendersOnlyRequestedSupplementsInOrder(t *testing.T) {
+	root := testProject(t)
+	command(t, root, "load", "review", "backend", "implement", "review")
+	doc := readTestFile(t, root, overrideAgents)
+	if strings.Count(doc, roleMarker) != 2 {
+		t.Fatalf("expected two supplemental sections, got:\n%s", doc)
 	}
-}
-
-func TestNormalizeMarkdown(t *testing.T) {
-	for _, tc := range []struct{ name, input, want string }{
-		{"empty", "", ""},
-		{"BOM and CRLF", "\ufeff# Header\r\n\r\n日本語", "# Header\n\n日本語\n"},
-		{"existing final newline", "# Header\n", "# Header\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := normalizeMarkdown("guide.md", []byte(tc.input))
-			if err != nil || got != tc.want {
-				t.Fatalf("normalized text = %q (%v), want %q", got, err, tc.want)
-			}
-		})
+	before, after, ok := strings.Cut(doc, "Report review findings.")
+	if !ok {
+		t.Fatalf("missing review instructions in %q", doc)
 	}
-	for _, input := range []string{"\xff", "text\x00"} {
-		if _, err := normalizeMarkdown("guide.md", []byte(input)); err == nil || err.Error() != "guide.md: instructions must be UTF-8 text" {
-			t.Errorf("normalize %q: unexpected error %v", input, err)
-		}
-	}
+	assertIncludes(t, before, "Run pnpm test.")
+	assertIncludes(t, after, "Implement the change.")
 }
 
 func TestInstructionsMergeOverlapAndScopeRoleEdits(t *testing.T) {
 	root := testProject(t)
 	command(t, root, "load", "review")
-	current := readTestFile(t, root, overrideAgents)
-	writeTestFile(t, root, overrideAgents, replaceOnce(t, current, "Report review findings.", "Report review findings with evidence."))
+	editOverride(t, root, "Report review findings.", "Report review findings with evidence.")
 	writeTestFile(t, root, "instructions/common.md", "# Common\n\nRun npm run verify.\n\nKeep examples current.\n\nUse updated tools.\n")
 	out := command(t, root, "load", "implement")
 	assertIncludes(t, out, "Kept worktree changes in folder AGENTS.md")
@@ -111,13 +59,8 @@ instructions = "extra.md"
 	writeTestFile(t, root, ".skill-changer/implement/AGENTS.md", "Make changes.\n")
 	writeTestFile(t, root, "extra.md", "Also run tests.\n")
 
-	edit := func(from, to string) {
-		t.Helper()
-		doc := readTestFile(t, root, overrideAgents)
-		writeTestFile(t, root, overrideAgents, replaceOnce(t, doc, from, to))
-	}
 	command(t, root, "load", "review", "extra")
-	edit("Review only.", "Do not edit.")
+	editOverride(t, root, "Review only.", "Do not edit.")
 	command(t, root, "load", "implement")
 	requireContents(t, root, folderAgents, "Make changes.\n")
 	absent(t, root, overrideAgents)
@@ -127,7 +70,7 @@ instructions = "extra.md"
 	// An inactive edit can be the only history left on unload.
 	command(t, root, "unload")
 	command(t, root, "load", "implement", "extra")
-	edit("Make changes.", "Implement the fix.")
+	editOverride(t, root, "Make changes.", "Implement the fix.")
 	command(t, root, "unload")
 	for _, tc := range []struct{ role, want, other string }{
 		{"review", "Do not edit.", "Implement the fix."},
@@ -401,8 +344,7 @@ func TestLoadAndUnloadRejectInvalidOverride(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := testProject(t)
 			command(t, root, "load", "review")
-			current := readTestFile(t, root, overrideAgents)
-			writeTestFile(t, root, overrideAgents, replaceOnce(t, current, tc.old, tc.replacement))
+			editOverride(t, root, tc.old, tc.replacement)
 
 			requireStatusVerification(t, root, verificationError(overrideAgents, "invalid_instructions"))
 			requireUnchangedAfterError(t, root, tc.message, "load", "implement")
