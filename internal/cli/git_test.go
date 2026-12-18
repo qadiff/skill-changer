@@ -74,6 +74,28 @@ func TestWorktreeAddCanRetryAfterGitError(t *testing.T) {
 	requireContents(t, linked, ".skill/code-review/SKILL.md", source)
 }
 
+func TestAddedWorktree(t *testing.T) {
+	before := []string{"main", "old"}
+	// Existing worktrees can disappear or change order during creation.
+	if path, err := addedWorktree(before, []string{"review", "main"}); err != nil || path != "review" {
+		t.Fatalf("expected review, got %q, %v", path, err)
+	}
+	for _, tc := range []struct {
+		after   []string
+		message string
+	}{
+		{[]string{"old", "main"}, "0 newly available worktrees"},
+		{[]string{"main", "review", "implement"}, "2 newly available worktrees"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			path, err := addedWorktree(before, tc.after)
+			if path != "" || err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("expected no path and error containing %q, got %q, %v", tc.message, path, err)
+			}
+		})
+	}
+}
+
 func TestLoadAndStatusHandleGitRootWithTrailingCarriageReturn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows directory names cannot contain carriage returns")

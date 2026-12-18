@@ -129,13 +129,26 @@ func createGitWorktree(cwd string, gitArgs []string, stdout, stderr io.Writer) (
 	if err != nil {
 		return "", fmt.Errorf("worktree created: %w", err)
 	}
-	created := slices.DeleteFunc(after, func(path string) bool {
-		return slices.Contains(before, path)
-	})
-	if len(created) != 1 {
-		return "", fmt.Errorf("worktree created, but Git listed %d newly available worktrees; run load in the intended worktree", len(created))
+	return addedWorktree(before, after)
+}
+
+func addedWorktree(before, after []string) (string, error) {
+	known := make(map[string]bool, len(before))
+	for _, path := range before {
+		known[path] = true
 	}
-	return created[0], nil
+	var created string
+	count := 0
+	for _, path := range after {
+		if !known[path] {
+			created = path
+			count++
+		}
+	}
+	if count != 1 {
+		return "", fmt.Errorf("worktree created, but Git listed %d newly available worktrees; run load in the intended worktree", count)
+	}
+	return created, nil
 }
 
 func worktreeArguments(args []string) ([]string, []string, error) {
