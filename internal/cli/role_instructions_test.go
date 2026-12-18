@@ -126,6 +126,19 @@ claude = { source = "not-found.md" }
 	requireUnchangedAfterError(t, root, "local changes", "load", "audit")
 }
 
+func TestRoleInstructionConflictIncludesSourceScope(t *testing.T) {
+	root := configOnlyProject(t, `source = "library"
+[roles.project]
+agents = { source = ".skill-changer/review/AGENTS.md", mode = "copy" }
+[roles.library]
+agents = { source = "./.skill-changer/review/AGENTS.md", mode = "copy" }
+`)
+	writeTestFile(t, root, ".skill-changer/review/AGENTS.md", "Project rules\n")
+	writeTestFile(t, root, "library/.skill-changer/review/AGENTS.md", "Library rules\n")
+	requireUnchangedAfterError(t, root, "conflicting AGENTS.md", "load", "project", "library")
+	requireUnchangedAfterError(t, root, "conflicting AGENTS.md", "load", "library", "project")
+}
+
 func TestRoleImportsPreservePersonalNotes(t *testing.T) {
 	root := roleFileProject(t, roleFiles)
 	writeTestFile(t, root, claudeFilename, "Notes")

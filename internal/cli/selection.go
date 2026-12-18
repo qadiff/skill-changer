@@ -80,7 +80,8 @@ func (c *instructionChoice) choose(path, role string, file *instructionFile) err
 	if file == nil {
 		return nil
 	}
-	if c.file != nil && (c.file.Mode != file.Mode || filepath.Clean(c.file.Source) != filepath.Clean(file.Source)) {
+	if c.file != nil && (c.file.Mode != file.Mode || c.file.usesLibrary() != file.usesLibrary() ||
+		filepath.Clean(c.file.Source) != filepath.Clean(file.Source)) {
 		return fmt.Errorf("conflicting %s settings in roles %q and %q", path, c.role, role)
 	}
 	c.role, c.file = role, file
