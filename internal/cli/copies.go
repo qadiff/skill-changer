@@ -110,42 +110,14 @@ func (previous targetSkills) removalPlan(root string) (map[string]plannedItem, m
 }
 
 func (p itemPlanner) prepare(previous targetSkills, targets []string, items itemSources) (targetSkills, []itemAction, error) {
-	plan, old := previous.removalPlan(p.rootPath)
-	outputs := slices.Concat(targets, []string{stateDirectory, overrideAgents})
-	installed := make(targetSkills, len(targets))
-	names := sortedKeys(items)
-	for i, target := range targets {
-		installed[target] = make(map[string]string, len(items))
-		for _, name := range names {
-			path, source := filepath.Join(target, name), items[name].source
-			conflict := old.overlap(filepath.Join(p.rootPath, path))
-			if conflict == path {
-				conflict = "" // Updating the same managed item is allowed.
-			}
-			// Sources are shared by every target. Check them once.
-			if i == 0 {
-				if overlapsAnyPath(p.rootPath, source, outputs) {
-					return nil, nil, fmt.Errorf("skill source overlaps generated files: %q", source)
-				}
-				conflict = firstConflict(conflict, old.overlap(source))
-			}
-			if conflict != "" {
-				return nil, nil, fmt.Errorf("skill %q overlaps previous managed path %q", name, conflict)
-			}
-			item := plan[path]
-			item.itemSource = items[name]
-			plan[path] = item
-		}
-
-		targetInfo, err := p.inspect(target, false)
-		if err != nil {
-			return nil, nil, err
-		}
-		if targetInfo != nil && !targetInfo.IsDir() {
-			return nil, nil, fmt.Errorf("target is not a directory: %q", target)
-		}
+	plan, err := p.planItems(previous, targets, items)
+	if err != nil {
+		return nil, nil, err
 	}
-
+	installed := make(targetSkills, len(targets))
+	for _, target := range targets {
+		installed[target] = make(map[string]string, len(items))
+	}
 	var actions []itemAction
 	for _, path := range sortedKeys(plan) {
 		item := plan[path]
@@ -161,6 +133,45 @@ func (p itemPlanner) prepare(previous targetSkills, targets []string, items item
 		}
 	}
 	return installed, actions, nil
+}
+
+// Check path conflicts across all targets before staging any items.
+func (p itemPlanner) planItems(previous targetSkills, targets []string, items itemSources) (map[string]plannedItem, error) {
+	plan, old := previous.removalPlan(p.rootPath)
+	outputs := slices.Concat(targets, []string{stateDirectory, overrideAgents})
+	names := sortedKeys(items)
+	for i, target := range targets {
+		for _, name := range names {
+			path := filepath.Join(target, name)
+			item := plan[path]
+			item.itemSource = items[name]
+			var conflict string
+			// Managed targets are disjoint. An exact match is an update.
+			if !item.managed {
+				conflict = old.overlap(filepath.Join(p.rootPath, path))
+			}
+			// Sources are shared by every target. Check them once.
+			if i == 0 {
+				if overlapsAnyPath(p.rootPath, item.source, outputs) {
+					return nil, fmt.Errorf("skill source overlaps generated files: %q", item.source)
+				}
+				conflict = firstConflict(conflict, old.overlap(item.source))
+			}
+			if conflict != "" {
+				return nil, fmt.Errorf("skill %q overlaps previous managed path %q", name, conflict)
+			}
+			plan[path] = item
+		}
+
+		targetInfo, err := p.inspect(target, false)
+		if err != nil {
+			return nil, err
+		}
+		if targetInfo != nil && !targetInfo.IsDir() {
+			return nil, fmt.Errorf("target is not a directory: %q", target)
+		}
+	}
+	return plan, nil
 }
 
 func (p itemPlanner) prepareItem(path string, plan plannedItem) (string, string, error) {

@@ -170,30 +170,35 @@ skills = ["CLAUDE.md"]
 }
 
 func TestLoadReconcilesChangesToSkillTarget(t *testing.T) {
-	for _, tc := range []struct {
-		name, previous, target, source string
-		conflict                       bool
-	}{
-		{"new directory", ".skill", ".new-skills", "library", false},
-		{"free child of previous target", ".skill", ".skill/new", "library", false},
-		{"inside previous skill", ".skill", ".skill/backend/nested", "library", true},
-		{"over previous skill", ".skill/backend/nested", ".skill", "library", true},
-		{"case alias", ".skill", ".SKILL", "library", true},
-		{"previous target as source", ".skill", ".new-skills", ".skill", true},
+	for _, target := range []string{".new-skills", ".skill/new"} {
+		t.Run(target, func(t *testing.T) {
+			root := testProject(t)
+			command(t, root, "load", "backend")
+			writeTestFile(t, root, configFilename, fmt.Sprintf("target = %q\n%s", target, testConfig))
+			command(t, root, "load", "backend")
+			requireContents(t, root, target+"/backend/SKILL.md", "Backend skill\n")
+			absent(t, root, ".skill/backend")
+		})
+	}
+}
+
+func TestLoadRejectsOverlapWithPreviousSkills(t *testing.T) {
+	const nested = "target = '.skill/backend/nested'\n" + testConfig
+	for _, tc := range []struct{ name, initial, target, source, conflict string }{
+		{"inside previous skill", testConfig, ".skill/backend/nested", "library", ".skill/backend"},
+		{"over previous skill", nested, ".skill", "library", ".skill/backend/nested/backend"},
+		{"case alias", testConfig, ".SKILL", "library", ".skill/backend"},
+		{"previous target as source", testConfig, ".new-skills", ".skill", ".skill/backend"},
+		{"source in retired target", multiTargetTestConfig, ".agents/skills", ".claude/skills", ".claude/skills/backend"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := testProjectWithConfig(t, fmt.Sprintf("target = %q\n%s", tc.previous, testConfig))
+			root := testProjectWithConfig(t, tc.initial)
 			command(t, root, "load", "backend")
 			cfg := replaceOnce(t, testConfig, `source = "library"`, fmt.Sprintf("source = %q", tc.source))
 			writeTestFile(t, root, configFilename, fmt.Sprintf("target = %q\n%s", tc.target, cfg))
 
-			if tc.conflict {
-				requireUnchangedAfterError(t, root, "overlaps previous managed path", "load", "backend")
-				return
-			}
-			command(t, root, "load", "backend")
-			requireContents(t, root, tc.target+"/backend/SKILL.md", "Backend skill\n")
-			absent(t, root, tc.previous+"/backend")
+			message := fmt.Sprintf(`skill "backend" overlaps previous managed path %q`, filepath.FromSlash(tc.conflict))
+			requireUnchangedAfterError(t, root, message, "load", "backend")
 		})
 	}
 }
