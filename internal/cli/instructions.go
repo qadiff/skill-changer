@@ -84,8 +84,7 @@ func prepareInstructions(tx *transaction, cfg config, previous instructionState,
 	if err := next.place(tx, folderAgents, agentsFile, previous.Files[folderAgents]); err != nil {
 		return preparedInstructions{}, err
 	}
-	// The empty section name holds the common instructions.
-	order := append([]string{""}, selected.names...)
+	order := instructionOrder(selected.names)
 	next.Sections, err = merge.sections(common, cfg.Roles, order, override.sections)
 	if err != nil {
 		return preparedInstructions{}, err
@@ -134,10 +133,7 @@ func (o instructionOverride) apply(tx *transaction, next *instructionState, orde
 	} else if !o.owned && o.text != "" {
 		return fmt.Errorf("existing %s would hide %s", overrideAgents, folderAgents)
 	}
-	digest := ""
-	if generated != "" {
-		digest = fileDigest([]byte(generated), 0)
-	}
+	digest := overrideDigest(generated)
 	next.OverrideDigest = &digest
 	o.preserveEdits(next.Sections)
 	return o.stage(tx, generated)
@@ -167,15 +163,14 @@ func prepareUnloadInstructions(tx *transaction, previous instructionState) (inst
 		return instructionState{}, err
 	}
 
-	previous.Files = nil
-	previous.Claude = nil
-	previous.OverrideDigest = nil
-	previous.Sections = make(map[string]instructionSection)
-	override.preserveEdits(previous.Sections)
-	if len(previous.Sections) == 0 {
-		return instructionState{}, nil
+	// Keep only local edits and their comparison point for a later load.
+	cleared.Sections = make(map[string]instructionSection)
+	override.preserveEdits(cleared.Sections)
+	if len(cleared.Sections) != 0 {
+		cleared.BaseSource = previous.BaseSource
+		cleared.FolderAnchor = previous.FolderAnchor
 	}
-	return previous, nil
+	return cleared, nil
 }
 
 func (o instructionOverride) preserveEdits(next map[string]instructionSection) {
@@ -203,20 +198,15 @@ func readInstructionOverride(root *os.Root, previous map[string]instructionSecti
 	if err != nil {
 		return instructionOverride{}, err
 	}
-	override := instructionOverride{
-		text:     text,
-		info:     info,
-		owned:    strings.HasPrefix(text, generatedHeader+"\n"),
-		sections: previous,
-	}
-	// Even without state, the generated file may contain local edits.
-	if !override.owned {
-		return override, nil
-	}
 	sections, err := parseInstructions(text)
 	if err != nil {
 		return instructionOverride{}, fmt.Errorf("%s: %w", overrideAgents, err)
 	}
+	override := instructionOverride{text: text, info: info, owned: sections != nil, sections: previous}
+	if !override.owned {
+		return override, nil
+	}
+	// Even without state, the generated file may contain local edits.
 	override.sections = make(map[string]instructionSection, len(sections))
 	maps.Copy(override.sections, previous)
 	for name, applied := range sections {

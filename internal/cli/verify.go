@@ -127,7 +127,7 @@ func (v *statusVerification) verifyOverride(root *os.Root, state loadState) {
 		return
 	}
 	text, err := normalizeMarkdown(overrideAgents, data)
-	if err == nil && fileDigest([]byte(text), 0) == expected {
+	if err == nil && overrideDigest(text) == expected {
 		return
 	}
 	if err == nil {
@@ -146,22 +146,19 @@ func appliedOverrideDigest(state loadState) string {
 		return *digest
 	}
 	// Older manifests record sections, including edits retained after unload.
-	if len(state.Roles) > 0 {
-		generated := renderInstructions(state.Instructions.Sections, append([]string{""}, state.Roles...))
-		if generated != "" {
-			return fileDigest([]byte(generated), 0)
-		}
+	if len(state.Roles) == 0 {
+		return ""
 	}
-	return ""
+	return overrideDigest(renderInstructions(state.Instructions.Sections, instructionOrder(state.Roles)))
 }
 
 func checkOverrideStructure(text string, expected map[string]instructionSection) error {
-	if !strings.HasPrefix(text, generatedHeader+"\n") {
-		return fmt.Errorf("generated instructions header is missing")
-	}
 	sections, err := parseInstructions(text)
 	if err != nil {
 		return err
+	}
+	if sections == nil {
+		return fmt.Errorf("generated instructions header is missing")
 	}
 	for _, name := range sortedKeys(sections) {
 		if _, exists := expected[name]; !exists {

@@ -365,6 +365,14 @@ func TestUnloadRemovesManagedFilesAndPreservesUserEdits(t *testing.T) {
 	requireContents(t, root, claudeFilename, "# Project Claude Notes\n")
 	requireStatusRow(t, command(t, root, "status"), root, "(none)", 0)
 
+	saved := readTestState(t, openTestRoot(t, root)).Instructions
+	if saved.FolderAnchor == nil || *saved.FolderAnchor != readTestFile(t, root, "instructions/common.md") {
+		t.Fatal("unload lost the original shared instructions")
+	}
+	if saved.Claude != nil || saved.OverrideDigest != nil || len(saved.Files) != 0 {
+		t.Fatalf("unload retained file ownership: %+v", saved)
+	}
+
 	before := treeSnapshot(t, root)
 	assertIncludes(t, command(t, root, "unload"), "Nothing loaded")
 	requireTreeUnchanged(t, root, before)

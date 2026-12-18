@@ -154,7 +154,9 @@ func TestStatusVerifyInstructionsOwnership(t *testing.T) {
 	).Replace(override)
 	writeTestFile(t, root, overrideAgents, override)
 	command(t, root, "unload")
-	assertIncludes(t, readTestFile(t, root, stateFilename), "Local review instructions.", "Local common instructions.")
+	saved := readTestState(t, openTestRoot(t, root)).Instructions
+	assertIncludes(t, saved.Sections["review"].Applied, "Local review instructions.")
+	assertIncludes(t, saved.Sections[""].Applied, "Local common instructions.")
 	absent(t, root, overrideAgents)
 	requireStatusVerification(t, root)
 }
@@ -178,19 +180,29 @@ func TestStatusVerifyUsesAppliedOverrideDigest(t *testing.T) {
 }
 
 func TestStatusVerifyLegacyInstructions(t *testing.T) {
+	// Older states omit override_digest and can retain inactive edits.
+	const sections = `{"":{"applied":"Shared rules.\n"},"review":{"applied":"Review.\n"},"other":{"applied":"Inactive.\n"}}`
+	const document = `<!-- skill-changer:generated-v1 -->
+
+<!-- skill-changer:common -->
+Shared rules.
+<!-- skill-changer:end -->
+
+<!-- skill-changer:role cmV2aWV3 -->
+Review.
+<!-- skill-changer:end -->
+`
 	root := testProject(t)
-	command(t, root, "load", "review")
-	state := readTestState(t, openTestRoot(t, root))
-	state.Instructions.OverrideDigest = nil
-	data, err := marshalJSONFile(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, root, stateFilename, string(data))
+	writeTestFile(t, root, stateFilename, `{"version":1,"target":".skill","roles":["review"],"instructions":{"sections":`+sections+`}}`)
+	writeTestFile(t, root, overrideAgents, document)
 	requireStatusVerification(t, root)
+	writeTestFile(t, root, overrideAgents, "Handwritten instructions.\n")
+	requireStatusVerification(t, root, verificationError(overrideAgents, "invalid_instructions"))
 	removeTestFile(t, root, overrideAgents)
-	requireStatusVerification(t, root,
-		verificationError(overrideAgents, "missing_instructions"))
+	requireStatusVerification(t, root, verificationError(overrideAgents, "missing_instructions"))
+
+	writeTestFile(t, root, stateFilename, `{"version":1,"instructions":{"sections":`+sections+`}}`)
+	requireStatusVerification(t, root)
 }
 
 func TestStatusVerifyAllWorktrees(t *testing.T) {

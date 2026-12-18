@@ -46,6 +46,7 @@ func TestParseInstructionsRejectsMalformedSections(t *testing.T) {
 	const common = commonMarker + "\n" + endMarker + "\n"
 	for _, tc := range []struct{ name, body, message string }{
 		{"unexpected end", endMarker, "unexpected end of instruction section"},
+		{"empty role name", roleMarker + markerSuffix, "invalid role section marker"},
 		{"nested common", commonMarker + "\n" + common, "nested instruction sections"},
 		{"duplicate common", common + common, "duplicate instruction section"},
 		{"missing end", commonMarker, "unterminated instruction section"},
@@ -95,6 +96,13 @@ func TestInstructionsMergeOverlapAndScopeRoleEdits(t *testing.T) {
 	review := readTestFile(t, root, overrideAgents)
 	assertIncludes(t, review, "Report review findings with evidence.", "Use updated tools.")
 	assertExcludes(t, review, "Implement the change.")
+}
+
+func TestUnloadRemovesEmptyGeneratedOverride(t *testing.T) {
+	root := testProject(t)
+	writeTestFile(t, root, overrideAgents, generatedHeader+"\n")
+	command(t, root, "unload")
+	absent(t, root, overrideAgents, stateFilename)
 }
 
 func TestLoadAndUnloadPreserveHandwrittenOverride(t *testing.T) {

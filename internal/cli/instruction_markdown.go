@@ -18,6 +18,19 @@ const (
 	endMarker       = markerPrefix + "end" + markerSuffix
 )
 
+// The empty section name represents common instructions, ahead of all roles.
+func instructionOrder(roles []string) []string {
+	return append([]string{""}, roles...)
+}
+
+// An empty digest records that no override was generated.
+func overrideDigest(text string) string {
+	if text == "" {
+		return ""
+	}
+	return fileDigest([]byte(text), 0)
+}
+
 func renderInstructions(sections map[string]instructionSection, order []string) string {
 	var body strings.Builder
 	body.WriteString(generatedHeader + "\n")
@@ -42,8 +55,13 @@ func renderInstructions(sections map[string]instructionSection, order []string) 
 	return ""
 }
 
+// A nil map means the document is unmanaged. A generated document can
+// have a header but no sections, in which case the map is empty.
 func parseInstructions(text string) (map[string]string, error) {
-	text = strings.TrimPrefix(text, generatedHeader+"\n")
+	text, ok := strings.CutPrefix(text, generatedHeader+"\n")
+	if !ok {
+		return nil, nil
+	}
 	sections := make(map[string]string)
 	var unmarked strings.Builder
 	var name string
